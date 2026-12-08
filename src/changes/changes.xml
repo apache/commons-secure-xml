@@ -36,6 +36,7 @@ The <action> type attribute can be add, update, fix, or remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Complete SecureXMLReader delegate validation and resolver-floor installation before Object construction to prevent partially initialized instances after constructor failures.</action>
       <!-- ADD -->
       <!-- UPDATE -->
+      <action type="update" dev="ggregory" due-to="Gary Gregory">Bump Apache Commons Parent from 107 to 108 (#127).</action>
     </release>
     <release version="1.1.1" date="2026-11-11" description="This is a maintenance release. Java 8 or later is required.">
       <!-- FIX -->
