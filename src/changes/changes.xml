@@ -35,6 +35,7 @@ The <action> type attribute can be add, update, fix, or remove.
       <!-- FIX -->
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Complete SecureXMLReader delegate validation and resolver-floor installation before Object construction to prevent partially initialized instances after constructor failures.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Fix Validator.validate(Source, Result) to write schema-augmented XML from a StreamSource to a StreamResult and reject mismatched result types.</action>
+      <action type="fix" dev="ggregory" due-to="Gary Gregory">Preserve the XPath provider's typed results for XPath.evaluateExpression and XPathExpression.evaluateExpression on Java 9 and later.</action>
       <!-- ADD -->
       <!-- UPDATE -->
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump Apache Commons Parent from 107 to 108 (#127).</action>

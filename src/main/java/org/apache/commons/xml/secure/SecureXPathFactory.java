@@ -34,8 +34,9 @@ import javax.xml.xpath.XPathVariableResolver;
  * {@code unparsed-text()}) are not resolved.
  * </p>
  * <p>
- * The guarantees also cover the document parse behind {@code XPath.evaluate(String, InputSource)} and {@code XPathExpression.evaluate(InputSource)}: the input
- * document is built through a secure, namespace-aware {@link javax.xml.parsers.DocumentBuilder} instead of the engine's internal parser.
+ * The guarantees also cover {@link org.xml.sax.InputSource} arguments to {@code evaluate} and, since Java 9, {@code evaluateExpression} on both
+ * {@link XPath} and {@link javax.xml.xpath.XPathExpression}. For the JDK and Apache Xalan, the wrapper builds the document with a secure, namespace-aware
+ * {@link javax.xml.parsers.DocumentBuilder} before the provider evaluates the expression and converts the result to the requested type.
  * </p>
  * <p>
  * This class is not itself an {@link XPathFactory}, so it inherits none of the static JAXP factory methods. A caller therefore cannot obtain an unsecured
@@ -51,7 +52,7 @@ public final class SecureXPathFactory {
      * {@link XPathFactory} wrapper that returns a {@link SecureXPath} from {@link #newXPath()}.
      * <p>
      * Required because {@link javax.xml.XMLConstants#FEATURE_SECURE_PROCESSING} on the factory governs only the XPath engine: the stock JDK and Apache Xalan
-     * implement the {@link org.xml.sax.InputSource}-taking {@code evaluate} entry points by provisioning an internal document parser the feature does not
+     * implement the {@link org.xml.sax.InputSource}-taking evaluation methods by provisioning an internal document parser the feature does not
      * reach. The wrapper performs that document build itself through a secure parser instead; see {@link SecureXPath}.
      * </p>
      */
@@ -263,7 +264,7 @@ public final class SecureXPathFactory {
      *     <li><strong>FSP</strong> ({@link javax.xml.XMLConstants#FEATURE_SECURE_PROCESSING}): required. It is the only knob both the stock JDK and Xalan XPath
      *         engines expose, and switches on their secure-processing limits. {@link XPathFactory} has no attribute API for finer control.</li>
      *     <li><strong>The nested wrapper</strong>: required. FSP governs only the engine, not the parser it provisions internally for the
-     *         {@link org.xml.sax.InputSource}-taking {@code evaluate} entry points; the wrapper performs that document build with a secure parser instead, so
+     *         {@link org.xml.sax.InputSource}-taking evaluation methods; the wrapper performs that document build with a secure parser instead, so
      *         the engine never parses.</li>
      * </ul>
      *
