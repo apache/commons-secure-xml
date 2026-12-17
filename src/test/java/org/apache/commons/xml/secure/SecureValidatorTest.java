@@ -23,8 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -34,18 +33,23 @@ import java.nio.file.Path;
 import java.util.Locale;
 
 import javax.xml.XMLConstants;
+import javax.xml.transform.ErrorListener;
 import javax.xml.transform.Result;
 import javax.xml.transform.Source;
+import javax.xml.transform.Templates;
+import javax.xml.transform.Transformer;
 import javax.xml.transform.TransformerConfigurationException;
 import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.URIResolver;
 import javax.xml.transform.sax.SAXTransformerFactory;
+import javax.xml.transform.sax.TemplatesHandler;
+import javax.xml.transform.sax.TransformerHandler;
 import javax.xml.transform.stream.StreamResult;
 import javax.xml.validation.SchemaFactory;
 import javax.xml.validation.Validator;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.DisabledInNativeImage;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
@@ -56,11 +60,186 @@ import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
 import org.xml.sax.SAXNotRecognizedException;
 import org.xml.sax.SAXNotSupportedException;
+import org.xml.sax.XMLFilter;
 import org.xml.sax.helpers.AttributesImpl;
 import org.xml.sax.helpers.DefaultHandler;
 
 @Tag("schema")
 class SecureValidatorTest {
+
+    /**
+     * Requires secure processing before simulating a failure to create an identity transformer handler.
+     */
+    private static final class FailingHandlerFactory extends SAXTransformerFactory {
+
+        /**
+         * The exact exception the serializer must preserve.
+         */
+        private final TransformerConfigurationException failure = new TransformerConfigurationException("handler");
+
+        /**
+         * Tracks whether the serializer enabled secure processing before requesting the handler.
+         */
+        private boolean secureProcessing;
+
+        @Override
+        public Source getAssociatedStylesheet(final Source source, final String media, final String title, final String charset) {
+            return fail("Unexpected call to getAssociatedStylesheet(Source, String, String, String)");
+        }
+
+        @Override
+        public Object getAttribute(final String name) {
+            return fail("Unexpected call to getAttribute(String)");
+        }
+
+        @Override
+        public ErrorListener getErrorListener() {
+            return fail("Unexpected call to getErrorListener()");
+        }
+
+        @Override
+        public boolean getFeature(final String name) {
+            return fail("Unexpected call to getFeature(String)");
+        }
+
+        @Override
+        public URIResolver getURIResolver() {
+            return fail("Unexpected call to getURIResolver()");
+        }
+
+        @Override
+        public Templates newTemplates(final Source source) {
+            return fail("Unexpected call to newTemplates(Source)");
+        }
+
+        @Override
+        public TemplatesHandler newTemplatesHandler() {
+            return fail("Unexpected call to newTemplatesHandler()");
+        }
+
+        @Override
+        public Transformer newTransformer() {
+            return fail("Unexpected call to newTransformer()");
+        }
+
+        @Override
+        public Transformer newTransformer(final Source source) {
+            return fail("Unexpected call to newTransformer(Source)");
+        }
+
+        @Override
+        public TransformerHandler newTransformerHandler() throws TransformerConfigurationException {
+            assertTrue(secureProcessing, "Secure processing must be enabled before creating the transformer handler");
+            throw failure;
+        }
+
+        @Override
+        public TransformerHandler newTransformerHandler(final Source source) {
+            return fail("Unexpected call to newTransformerHandler(Source)");
+        }
+
+        @Override
+        public TransformerHandler newTransformerHandler(final Templates templates) {
+            return fail("Unexpected call to newTransformerHandler(Templates)");
+        }
+
+        @Override
+        public XMLFilter newXMLFilter(final Source source) {
+            return fail("Unexpected call to newXMLFilter(Source)");
+        }
+
+        @Override
+        public XMLFilter newXMLFilter(final Templates templates) {
+            return fail("Unexpected call to newXMLFilter(Templates)");
+        }
+
+        @Override
+        public void setAttribute(final String name, final Object value) {
+            fail("Unexpected call to setAttribute(String, Object)");
+        }
+
+        @Override
+        public void setErrorListener(final ErrorListener listener) {
+            fail("Unexpected call to setErrorListener(ErrorListener)");
+        }
+
+        @Override
+        public void setFeature(final String name, final boolean value) {
+            assertEquals(XMLConstants.FEATURE_SECURE_PROCESSING, name);
+            secureProcessing = value;
+        }
+
+        @Override
+        public void setURIResolver(final URIResolver resolver) {
+            fail("Unexpected call to setURIResolver(URIResolver)");
+        }
+    }
+
+    /**
+     * Represents a provider without SAX support. The serializer must reject it before calling any factory method.
+     */
+    private static final class NonSaxTransformerFactory extends TransformerFactory {
+
+        @Override
+        public Source getAssociatedStylesheet(final Source source, final String media, final String title, final String charset) {
+            return fail("Unexpected call to getAssociatedStylesheet(Source, String, String, String)");
+        }
+
+        @Override
+        public Object getAttribute(final String name) {
+            return fail("Unexpected call to getAttribute(String)");
+        }
+
+        @Override
+        public ErrorListener getErrorListener() {
+            return fail("Unexpected call to getErrorListener()");
+        }
+
+        @Override
+        public boolean getFeature(final String name) {
+            return fail("Unexpected call to getFeature(String)");
+        }
+
+        @Override
+        public URIResolver getURIResolver() {
+            return fail("Unexpected call to getURIResolver()");
+        }
+
+        @Override
+        public Templates newTemplates(final Source source) {
+            return fail("Unexpected call to newTemplates(Source)");
+        }
+
+        @Override
+        public Transformer newTransformer() {
+            return fail("Unexpected call to newTransformer()");
+        }
+
+        @Override
+        public Transformer newTransformer(final Source source) {
+            return fail("Unexpected call to newTransformer(Source)");
+        }
+
+        @Override
+        public void setAttribute(final String name, final Object value) {
+            fail("Unexpected call to setAttribute(String, Object)");
+        }
+
+        @Override
+        public void setErrorListener(final ErrorListener listener) {
+            fail("Unexpected call to setErrorListener(ErrorListener)");
+        }
+
+        @Override
+        public void setFeature(final String name, final boolean value) {
+            fail("Unexpected call to setFeature(String, boolean)");
+        }
+
+        @Override
+        public void setURIResolver(final URIResolver resolver) {
+            fail("Unexpected call to setURIResolver(URIResolver)");
+        }
+    }
 
     private static final class PropertyValidator extends Validator {
 
@@ -172,27 +351,22 @@ class SecureValidatorTest {
      * Checks that the serializer throws a {@link SAXException} naming the transformer factory when the factory lacks SAX support.
      */
     @Test
-    @DisabledInNativeImage
     void rejectsSerializerFactoryWithoutSaxSupport() {
-        final TransformerFactory factory = mock(TransformerFactory.class);
+        final TransformerFactory factory = new NonSaxTransformerFactory();
         final ValidationSerializer serializer = new ValidationSerializer(factory, new StreamResult(new StringWriter()));
         final SAXException failure = assertThrows(SAXException.class, () -> serializer.startElement("", "root", "root", new AttributesImpl()));
-        assertTrue(failure.getMessage().contains(factory.getClass().getName()));
+        assertTrue(failure.getMessage().contains(NonSaxTransformerFactory.class.getName()), failure.getMessage());
     }
 
     /**
-     * Checks that {@link SAXException#getException()} exposes the original configuration error when the factory cannot create a transformer handler.
-     *
-     * @throws Exception Thrown if configuring the test factory fails.
+     * Checks that handler creation starts with secure processing enabled and that {@link SAXException#getException()} preserves the original failure.
      */
     @Test
-    @DisabledInNativeImage
-    void retainsSerializerConfigurationFailure() throws Exception {
-        final SAXTransformerFactory factory = mock(SAXTransformerFactory.class);
-        final TransformerConfigurationException failure = new TransformerConfigurationException("handler");
-        when(factory.newTransformerHandler()).thenThrow(failure);
+    void retainsSerializerConfigurationFailure() {
+        final FailingHandlerFactory factory = new FailingHandlerFactory();
         final ValidationSerializer serializer = new ValidationSerializer(factory, new StreamResult(new StringWriter()));
-        assertSame(failure, assertThrows(SAXException.class, () -> serializer.startElement("", "root", "root", new AttributesImpl())).getException());
+        final SAXException failure = assertThrows(SAXException.class, () -> serializer.startElement("", "root", "root", new AttributesImpl()));
+        assertSame(factory.failure, failure.getException());
     }
 
     /**
