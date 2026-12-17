@@ -127,7 +127,8 @@ class ShadingFootprintTest {
             "SaxonProvider",
             "SaxonProvider$1",
             "SaxonProvider$SecureConfiguration",
-            "SaxonProvider$SaxonProviderConfigurer");
+            "SaxonProvider$SaxonProviderConfigurer",
+            "TransformerFactories");
     // @formatter:on
 
     // @formatter:off
@@ -174,7 +175,9 @@ class ShadingFootprintTest {
             "SecureSchemaFactory$Wrapper",
             "SecureValidator",
             "SecureValidatorHandler",
-            "SecureXMLReader");
+            "SecureXMLReader",
+            "TransformerFactories",
+            "ValidationSerializer");
     // @formatter:on
 
     /**
