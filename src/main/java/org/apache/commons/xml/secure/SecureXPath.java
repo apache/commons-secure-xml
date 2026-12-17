@@ -18,6 +18,7 @@
 package org.apache.commons.xml.secure;
 
 import java.io.IOException;
+import java.lang.invoke.MethodHandle;
 import java.util.Objects;
 
 import javax.xml.XMLConstants;
@@ -36,7 +37,7 @@ import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
 
 /**
- * {@link XPath} wrapper that performs the document build behind every {@link InputSource}-taking {@code evaluate} call with a secure, namespace-aware
+ * {@link XPath} wrapper that performs the document build behind every {@link InputSource}-taking evaluation with a secure, namespace-aware
  * {@link javax.xml.parsers.DocumentBuilder} and evaluates the delegate against the parsed {@link Document}, so the engine's own parser never runs.
  *
  * <p>
@@ -48,11 +49,39 @@ import org.xml.sax.SAXException;
  * </p>
  *
  * <p>
- * The {@code evaluateExpression} default methods added to the interface by Java 9 route through the {@code evaluate} overloads overridden here, so they
- * carry the same rewrite on newer runtimes even though this class targets Java 8.
+ * The Java 9 {@code evaluateExpression} defaults map the requested class to a {@link QName} and cast the result of {@code evaluate}. For example, requesting
+ * an {@link Integer} leads to a cast of a {@link Double} to {@link Integer}. Overriding the generic methods preserves the provider's typed conversions.
+ * The overloads without a result class call these methods with {@code XPathEvaluationResult.class}. To compile against Java 8, the overrides omit
+ * {@code @Override} and call the provider through a method handle.
  * </p>
  */
 final class SecureXPath implements XPath {
+
+    /**
+     * The provider's Java 9 typed evaluation method, or {@code null} on earlier runtimes.
+     */
+    private static final MethodHandle MH_evaluateExpression =
+            MethodHandleFactory.findVirtual(XPath.class, "evaluateExpression", Object.class, String.class, Object.class, Class.class);
+
+    /**
+     * Invokes a typed evaluation on an XPath or a compiled expression. XPath providers can reject an unsupported result type with an
+     * {@link IllegalArgumentException}, which {@link MethodHandleFactory#invokeExact} would wrap in an {@link IllegalStateException}.
+     *
+     * @param <T> The result type.
+     * @param type The requested result class.
+     * @param evaluation The provider call.
+     * @return The provider's result.
+     * @throws XPathExpressionException if evaluation fails.
+     */
+    static <T> T invokeEvaluation(final Class<T> type, final MethodHandleFactory.ThrowableCallable<Object> evaluation) throws XPathExpressionException {
+        try {
+            return type.cast(evaluation.call());
+        } catch (final XPathExpressionException | RuntimeException | Error e) {
+            throw e;
+        } catch (final Throwable e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     /**
      * Parses the source through a secure, namespace-aware {@link javax.xml.parsers.DocumentBuilder}, mirroring the namespace awareness of the parser the
@@ -133,6 +162,42 @@ final class SecureXPath implements XPath {
     @Override
     public Object evaluate(final String expression, final Object item, final QName returnType) throws XPathExpressionException {
         return delegate.evaluate(expression, item, returnType);
+    }
+
+    /**
+     * Evaluates an expression against a securely parsed document using the provider's Java 9 result conversion.
+     *
+     * @param <T> The result type.
+     * @param expression The XPath expression.
+     * @param source The document to parse.
+     * @param type The requested result class.
+     * @return The typed result.
+     * @throws NullPointerException if any argument is null. The source is left unread.
+     * @throws XPathExpressionException if parsing or evaluation fails.
+     * @since 1.1.2
+     */
+    public <T> T evaluateExpression(final String expression, final InputSource source, final Class<T> type) throws XPathExpressionException {
+        Objects.requireNonNull(expression, "expression");
+        Objects.requireNonNull(type, "type");
+        return evaluateExpression(expression, parse(source, overrideDefaultParser), type);
+    }
+
+    /**
+     * Delegates the Java 9 typed evaluation for an existing context item.
+     *
+     * @param <T> The result type.
+     * @param expression The XPath expression.
+     * @param item The context item.
+     * @param type The requested result class.
+     * @return The typed result.
+     * @throws XPathExpressionException if evaluation fails.
+     * @since 1.1.2
+     */
+    public <T> T evaluateExpression(final String expression, final Object item, final Class<T> type) throws XPathExpressionException {
+        if (MH_evaluateExpression == null) {
+            throw new UnsupportedOperationException("XPath.evaluateExpression requires Java 9 or later");
+        }
+        return invokeEvaluation(type, () -> MH_evaluateExpression.invokeExact(delegate, expression, item, type));
     }
 
     @Override

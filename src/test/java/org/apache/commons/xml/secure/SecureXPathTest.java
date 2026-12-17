@@ -39,6 +39,9 @@ import javax.xml.xpath.XPathVariableResolver;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnJre;
+import org.junit.jupiter.api.condition.JRE;
+import org.w3c.dom.Document;
 import org.xml.sax.InputSource;
 
 @Tag("xpath")
@@ -140,6 +143,24 @@ class SecureXPathTest {
             }
         };
         assertNull(new SecureXPath(delegate, false).compile("/root"));
+    }
+
+    /**
+     * Checks that a missing Java 9 method produces a clear failure and leaves ordinary XPath evaluation usable.
+     * The test calls the wrappers directly because the Java 8 JAXP interfaces do not declare {@code evaluateExpression}.
+     *
+     * @throws XPathExpressionException if parsing, compilation or ordinary evaluation fails.
+     */
+    @Test
+    @EnabledOnJre(JRE.JAVA_8)
+    void rejectsTypedEvaluationOnJava8() throws XPathExpressionException {
+        final SecureXPath xpath = (SecureXPath) SecureXPathFactory.newDefaultInstance().newXPath();
+        final SecureXPathExpression compiled = (SecureXPathExpression) xpath.compile("/root");
+        final Document document = SecureXPath.parse(AttackTestSupport.inputSource("<root>value</root>"), false);
+        assertThrows(UnsupportedOperationException.class, () -> xpath.evaluateExpression("/root", document, String.class));
+        assertThrows(UnsupportedOperationException.class, () -> compiled.evaluateExpression(document, String.class));
+        assertEquals("value", xpath.evaluate("/root", document));
+        assertEquals("value", compiled.evaluate(document));
     }
 
     @Test
