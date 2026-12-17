@@ -162,6 +162,7 @@ dependencies {
     androidTestRuntimeOnly("de.mannodermaus.junit5:android-test-runner:2.0.1")
     androidTestRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.14.4")
     androidTestImplementation("androidx.test:runner:1.7.0")
-    androidTestImplementation("org.mockito:mockito-android:4.11.0")
+    // Mockito 5.22.0 uses a Byte Buddy version that marks generated JARs read-only on Android. Mockito 5.23.0 requires API 28.
+    androidTestImplementation("org.mockito:mockito-android:5.22.0")
 }
 
