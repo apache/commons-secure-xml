@@ -18,7 +18,6 @@
 package org.apache.commons.xml.secure;
 
 import java.io.IOException;
-import java.lang.invoke.MethodHandle;
 import java.util.Objects;
 import java.util.function.Supplier;
 
@@ -119,17 +118,6 @@ public final class SecureTransformerFactory {
      * </ul>
      */
     private static final class Wrapper extends SAXTransformerFactory {
-
-        /**
-         * Tests whether the delegate is Apache Xalan (either its interpretive or its XSLTC factory), whose {@code getAssociatedStylesheet} ignores a SAXSource
-         * reader.
-         *
-         * @param factory The delegate factory.
-         * @return Whether the delegate is an {@code org.apache.xalan.} implementation.
-         */
-        private static boolean isXalan(final SAXTransformerFactory factory) {
-            return factory.getClass().getName().startsWith("org.apache.xalan.");
-        }
 
         /**
          * Whether the delegate recognizes {@value SecureSAXParserFactory#OVERRIDE_DEFAULT_PARSER}, probed with a same-value {@code setFeature}:
@@ -250,7 +238,8 @@ public final class SecureTransformerFactory {
                 throws TransformerConfigurationException {
             // Xalan's getAssociatedStylesheet drops a SAXSource's reader and self-provisions its own to scan for xml-stylesheet PIs (XALANJ-2849), and the
             // JDK's XSLTC did the same before 8u162; hand those a DOM so no parser but ours ever sees the document.
-            final Source secure = isXalan(delegate) || JAVA_8 ? secureSourceToDom(source) : SecureSAXParserFactory.secure(source, overrideDefaultParser());
+            final Source secure = TransformerFactories.isXalan(delegate) || TransformerFactories.JAVA_8 ? secureSourceToDom(source)
+                    : SecureSAXParserFactory.secure(source, overrideDefaultParser());
             return floorAssociated(delegate.getAssociatedStylesheet(secure, media, title, charset), secure.getSystemId());
         }
 
@@ -447,23 +436,6 @@ public final class SecureTransformerFactory {
     }
 
     /**
-     * Class name of the JDK's built-in default implementation, the Java 8 fallback for {@link #newDefaultInstance()}.
-     */
-    private static final String JDK_TRANSFORMER_FACTORY = "com.sun.org.apache.xalan.internal.xsltc.trax.TransformerFactoryImpl";
-
-    private static final MethodHandle MH_newDefaultInstance = MethodHandleFactory.findStatic(TransformerFactory.class, "newDefaultInstance");
-
-    /**
-     * {@code true} on Java 8, detected by the absence of {@code TransformerFactory.newDefaultInstance()}, which arrived in Java 9.
-     * <p>
-     * The JDK's XSLTC only began honoring the {@link XMLReader} carried by a {@link SAXSource} in {@code getAssociatedStylesheet} in 8u162; through 8u152 it
-     * provisions its own parser, exactly as Apache Xalan does. Java 8 as a whole is used as the boundary rather than the patch level: the two are
-     * indistinguishable through any API, and such an old runtime has already chosen correctness of configuration over the cost of a DOM pre-parse.
-     * </p>
-     */
-    private static final boolean JAVA_8 = MH_newDefaultInstance == null;
-
-    /**
      * Returns a new, secure {@link TransformerFactory} of the system-default implementation.
      * <p>
      * Obtained from {@code TransformerFactory.newDefaultInstance()} where the platform provides it (Java 9 or later), and by instantiating the JDK's built-in
@@ -476,13 +448,7 @@ public final class SecureTransformerFactory {
      *                                                implementation (for example, Android).
      */
     public static TransformerFactory newDefaultInstance() {
-        if (MH_newDefaultInstance != null) {
-            return secure(MethodHandleFactory.invokeExact(() -> (TransformerFactory) MH_newDefaultInstance.invokeExact(), TransformerFactoryConfigurationError.class));
-        }
-        // Java 8: the method does not exist; instantiate the JDK's built-in default by its class name instead. Where that class does not exist either (for
-        // example Android), the lookup miss surfaces as TransformerFactoryConfigurationError, like any newInstance miss.
-        // Load it from the system class loader: the context class loader may not see it (for example an OSGi bundle class loader).
-        return newInstance(JDK_TRANSFORMER_FACTORY, ClassLoader.getSystemClassLoader());
+        return secure(TransformerFactories.newDefaultInstance());
     }
 
     /**

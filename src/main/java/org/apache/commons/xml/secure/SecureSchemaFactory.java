@@ -51,6 +51,17 @@ import org.xml.sax.SAXNotSupportedException;
  * {@link javax.xml.validation.Schema}.
  * </p>
  * <p>
+ * When validating a {@link javax.xml.transform.stream.StreamSource} into a {@link javax.xml.transform.stream.StreamResult}, supply a writer, an output
+ * stream or a file URI. For other destinations, open the stream yourself. The validator leaves caller-supplied writers and output streams open, even if
+ * validation fails. The parser may close the input reader or stream. When both system IDs identify files and no streams are supplied, the validator
+ * rejects attempts to write to the input file. Validation streams the augmented XML, so a failure can leave partial output.
+ * </p>
+ * <p>
+ * If a schema supplies a default {@code xs:QName} value such as {@code p:yes}, declare {@code p} in the input document as well. The validator's SAX
+ * events can contain the default value without the namespace binding from the schema. On Android with Xalan, use a byte stream or a UTF-8 or UTF-16
+ * writer. Other writer encodings require a JDK serializer.
+ * </p>
+ * <p>
  * This class is not itself a {@link SchemaFactory}, so it inherits none of the static JAXP factory methods. A caller therefore cannot obtain an unsecured
  * factory through this class by calling a method such as {@code newDefaultInstance()}. The secure factories are instances of a nested, non-public wrapper
  * class.

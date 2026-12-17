@@ -18,27 +18,45 @@
 package org.apache.commons.xml.secure;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.StringWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Locale;
 
 import javax.xml.XMLConstants;
 import javax.xml.transform.Result;
 import javax.xml.transform.Source;
+import javax.xml.transform.TransformerConfigurationException;
+import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.sax.SAXTransformerFactory;
+import javax.xml.transform.stream.StreamResult;
 import javax.xml.validation.SchemaFactory;
 import javax.xml.validation.Validator;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledInNativeImage;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.w3c.dom.ls.LSResourceResolver;
 import org.xml.sax.ErrorHandler;
+import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
 import org.xml.sax.SAXNotRecognizedException;
 import org.xml.sax.SAXNotSupportedException;
+import org.xml.sax.helpers.AttributesImpl;
 import org.xml.sax.helpers.DefaultHandler;
 
 @Tag("schema")
@@ -109,6 +127,28 @@ class SecureValidatorTest {
         assertEquals("value", new SecureValidator(new PropertyValidator(), false).getProperty("property"));
     }
 
+    /**
+     * Checks that a plain output file name yields a stream the validator can close.
+     *
+     * <p>
+     * A missing input system ID and a non-file input URI both leave the destination under the validator's control. Handing the file name directly to
+     * the serializer could leave a stream open after validation.
+     * </p>
+     *
+     * @param inputSystemId the non-file input URI, or {@code null} for an input without a system ID.
+     * @param directory     the temporary directory for the output file.
+     * @throws IOException Thrown if the file cannot be created, opened or closed.
+     */
+    @ParameterizedTest(name = "input system ID = {0}")
+    @NullSource
+    @ValueSource(strings = "urn:example:input")
+    void ownsTheStreamForAPlainFileName(final String inputSystemId, @TempDir final Path directory) throws IOException {
+        final String outputSystemId = Files.createFile(directory.resolve("output.xml")).toString();
+        try (OutputStream stream = SecureValidator.openFile(new InputSource(inputSystemId), outputSystemId)) {
+            assertNotNull(stream);
+        }
+    }
+
     @Test
     void preservesNonRemovableResolverFloorAndForwardsConfiguration() throws Exception {
         final SecureValidator validator = new SecureValidator(SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI).newSchema().newValidator(), false);
@@ -126,5 +166,48 @@ class SecureValidatorTest {
         assertThrows(SAXNotRecognizedException.class, () -> validator.getProperty(TestConstants.ACCESS_EXTERNAL_SCHEMA));
         validator.reset();
         assertNull(validator.getResourceResolver());
+    }
+
+    /**
+     * Checks that the serializer throws a {@link SAXException} naming the transformer factory when the factory lacks SAX support.
+     */
+    @Test
+    @DisabledInNativeImage
+    void rejectsSerializerFactoryWithoutSaxSupport() {
+        final TransformerFactory factory = mock(TransformerFactory.class);
+        final ValidationSerializer serializer = new ValidationSerializer(factory, new StreamResult(new StringWriter()));
+        final SAXException failure = assertThrows(SAXException.class, () -> serializer.startElement("", "root", "root", new AttributesImpl()));
+        assertTrue(failure.getMessage().contains(factory.getClass().getName()));
+    }
+
+    /**
+     * Checks that {@link SAXException#getException()} exposes the original configuration error when the factory cannot create a transformer handler.
+     *
+     * @throws Exception Thrown if configuring the test factory fails.
+     */
+    @Test
+    @DisabledInNativeImage
+    void retainsSerializerConfigurationFailure() throws Exception {
+        final SAXTransformerFactory factory = mock(SAXTransformerFactory.class);
+        final TransformerConfigurationException failure = new TransformerConfigurationException("handler");
+        when(factory.newTransformerHandler()).thenThrow(failure);
+        final ValidationSerializer serializer = new ValidationSerializer(factory, new StreamResult(new StringWriter()));
+        assertSame(failure, assertThrows(SAXException.class, () -> serializer.startElement("", "root", "root", new AttributesImpl())).getException());
+    }
+
+    /**
+     * Checks that the serializer writes the root element even when the SAX event producer omits the optional document locator.
+     *
+     * @throws Exception Thrown if the serializer cannot process the SAX events.
+     */
+    @Test
+    void serializesEventsWithoutADocumentLocator() throws Exception {
+        final StringWriter writer = new StringWriter();
+        final ValidationSerializer serializer = new ValidationSerializer(TransformerFactory.newInstance(), new StreamResult(writer));
+        serializer.startDocument();
+        serializer.startElement("", "root", "root", new AttributesImpl());
+        serializer.endElement("", "root", "root");
+        serializer.endDocument();
+        assertTrue(writer.toString().contains("<root"));
     }
 }
