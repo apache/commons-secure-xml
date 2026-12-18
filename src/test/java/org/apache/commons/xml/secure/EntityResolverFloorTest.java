@@ -20,6 +20,7 @@ package org.apache.commons.xml.secure;
 import static org.apache.commons.xml.secure.AttackTestSupport.assertParseFails;
 import static org.apache.commons.xml.secure.AttackTestSupport.assertParseSucceeds;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -234,6 +235,31 @@ class EntityResolverFloorTest {
                 "allow-listed external entity should resolve through the caller's resolver");
     }
 
+    /**
+     * Checks that a plain {@link EntityResolver} receives the absolute JAR URL of a sibling DTD.
+     *
+     * <p>
+     * When the system identifier is a URL, SAX requires it to be fully resolved before calling {@link EntityResolver#resolveEntity(String, String)}.
+     * With both the JDK parser and Apache Xerces, the secure wrapper used to pass only {@code info.dtd}. The wrapper must resolve the entry path within the
+     * archive because {@link java.net.URI#resolve(java.net.URI)} leaves the reference unchanged for an opaque {@code jar:} base.
+     * </p>
+     *
+     * @throws Exception If parsing fails.
+     */
+    @Test
+    @Tag("dom")
+    void domResolvesRelativeJarDtd() throws Exception {
+        Assumptions.assumeTrue(AttackTestSupport.DOM_RESOLVES_INTERNAL_ENTITIES, "platform DOM does not resolve user-defined entities");
+        final InputSource source = AttackTestSupport.inputSource("<!DOCTYPE root SYSTEM 'info.dtd'><root>&message;</root>");
+        source.setSystemId("jar:file:/lib/a.jar!/dir/doc.xml");
+        final DocumentBuilder builder = secureBuilder();
+        builder.setEntityResolver((publicId, systemId) -> {
+            assertEquals("jar:file:/lib/a.jar!/dir/info.dtd", systemId);
+            return AttackTestSupport.inputSource("<!ENTITY message 'resolved'>");
+        });
+        assertEquals("resolved", builder.parse(source).getDocumentElement().getTextContent());
+    }
+
     @Test
     @Tag("dom")
     void domResolvesRelativeXIncludeSibling() throws Exception {
@@ -282,6 +308,35 @@ class EntityResolverFloorTest {
         final String text = AttackTestSupport.captureCharacters(reader, entityPayload(ALLOWED));
         assertTrue(text.contains(AttackTestSupport.LEAKED_MARKER),
                 "allow-listed external entity should resolve through the caller's resolver");
+    }
+
+    /**
+     * Checks that a plain SAX resolver receives a DTD URL with spaces escaped exactly once.
+     *
+     * <p>
+     * <a href="https://www.w3.org/TR/xml/#sec-external-ent">XML 1.0, section 4.2.2</a> permits spaces in system identifiers and calls for escaping as late as
+     * possible. The secure wrapper used to pass the relative reference through unchanged when {@link java.net.URI} rejected the space in {@code info 2.dtd}.
+     * </p>
+     *
+     * <p>
+     * When a plain {@link EntityResolver} is registered directly with the JDK parser or Apache Xerces, it receives an absolute URL ending in
+     * {@code dir%201//info%202.dtd} for this DTD. The wrapper must preserve the existing {@code %20} and the empty path segment to identify the same JAR entry.
+     * </p>
+     *
+     * @throws Exception If parsing fails.
+     */
+    @Test
+    @Tag("sax")
+    void saxResolvesRelativeJarDtd() throws Exception {
+        Assumptions.assumeFalse(AttackTestSupport.IS_ANDROID, "Android's Expat skips external DTDs");
+        final InputSource source = AttackTestSupport.inputSource("<!DOCTYPE root SYSTEM '../dir%201//info 2.dtd'><root>&message;</root>");
+        source.setSystemId("jar:file:/lib/a.jar!/docs/doc.xml");
+        final XMLReader reader = secureXMLReader();
+        reader.setEntityResolver((publicId, systemId) -> {
+            assertEquals("jar:file:/lib/a.jar!/dir%201//info%202.dtd", systemId);
+            return AttackTestSupport.inputSource("<!ENTITY message 'resolved'>");
+        });
+        assertEquals("resolved", AttackTestSupport.captureCharacters(reader, source));
     }
 
     @Test
