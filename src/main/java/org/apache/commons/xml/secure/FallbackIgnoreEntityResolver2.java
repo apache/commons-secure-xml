@@ -21,6 +21,8 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.ArrayDeque;
+import java.util.Deque;
 
 import org.xml.sax.EntityResolver;
 import org.xml.sax.InputSource;
@@ -53,22 +55,82 @@ final class FallbackIgnoreEntityResolver2 extends DefaultHandler2 {
     private static final byte[] EMPTY = {};
 
     /**
-     * Resolves {@code systemId} against {@code baseURI}.
+     * Resolves an entity's system identifier against its base URI without opening the resource.
      *
      * @param baseURI  The absolute base URI to resolve against, or {@code null} if none is available.
-     * @param systemId The system IDentifier, possibly relative to {@code baseURI}.
-     * @return The absolutized system IDentifier, or {@code systemId} unchanged when it cannot or need not be resolved.
+     * @param systemId The system identifier, possibly relative to {@code baseURI}.
+     * @return The absolute system identifier, or {@code systemId} unchanged if resolution is impossible.
      */
     private static String absolutize(final String baseURI, final String systemId) {
-        if (systemId == null || baseURI == null) {
-            return systemId;
+        if (systemId == null) {
+            return null;
         }
         try {
-            final URI system = new URI(systemId);
-            return system.isAbsolute() ? systemId : new URI(baseURI).resolve(system).toString();
+            // XML system literals can contain spaces. Leave existing percent escapes intact.
+            final URI system = new URI(systemId.replace(" ", "%20"));
+            if (system.isAbsolute()) {
+                return system.toString();
+            }
+            if (baseURI == null) {
+                return systemId;
+            }
+            final URI base = new URI(baseURI.replace(" ", "%20"));
+            if (!base.isAbsolute()) {
+                return systemId;
+            }
+            if (!base.isOpaque()) {
+                return base.resolve(system).toString();
+            }
+            if (!"jar".equalsIgnoreCase(base.getScheme())) {
+                return systemId;
+            }
+            // URI.resolve cannot resolve against an opaque jar: URI. Only the entry path after '!' is hierarchical.
+            final String jar = base.getRawSchemeSpecificPart();
+            // JarURLConnection splits at the first "!/". Further occurrences can belong to the entry name or query.
+            final int separator = jar.indexOf("!/");
+            if (separator < 0 || !new URI(jar.substring(0, separator)).isAbsolute()) {
+                return systemId;
+            }
+            return base.getScheme() + ":" + jar.substring(0, separator + 1) + resolveJarEntry(jar.substring(separator + 1), system.toString());
         } catch (final URISyntaxException e) {
             return systemId;
         }
+    }
+
+    /**
+     * Resolves a reference within a JAR, keeping parent directory references within the archive root.
+     *
+     * @param entry The raw entry name starting with a slash, including any query.
+     * @param reference The relative system identifier with spaces escaped.
+     * @return The resolved entry name with any query and fragment.
+     */
+    private static String resolveJarEntry(final String entry, final String reference) {
+        if (reference.isEmpty() || reference.startsWith("#")) {
+            return entry + reference;
+        }
+        final int query = entry.indexOf('?');
+        final String base = query < 0 ? entry : entry.substring(0, query);
+        if (reference.startsWith("?")) {
+            return base + reference;
+        }
+        final String target = reference.startsWith("/") ? reference : base.substring(0, base.lastIndexOf('/') + 1) + reference;
+        if (!target.contains("/.")) {
+            return target;
+        }
+        // URI.normalize collapses adjacent slashes, but a JAR can contain both dir//info.dtd and dir/info.dtd.
+        final String path = target.split("[?#]", 2)[0];
+        final Deque<String> segments = new ArrayDeque<>();
+        for (final String segment : path.substring(1).split("/", -1)) {
+            if ("..".equals(segment)) {
+                segments.pollLast();
+            } else if (!".".equals(segment)) {
+                segments.addLast(segment);
+            }
+        }
+        if (path.endsWith("/.") || path.endsWith("/..")) {
+            segments.addLast("");
+        }
+        return "/" + String.join("/", segments) + target.substring(path.length());
     }
 
     /**
