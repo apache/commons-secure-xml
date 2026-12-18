@@ -82,13 +82,13 @@ import org.xml.sax.XMLReader;
  * match lacks a system ID, including a reference resolved to empty, the combined stylesheet is returned as an empty source.
  * </p>
  * <p>
- * The {@link javax.xml.transform.sax.SAXTransformerFactory} extension methods ({@code newTransformerHandler(..)}, {@code newTemplatesHandler()},
- * {@code newXMLFilter(..)}), if reachable by casting the returned factory, produce objects carrying the same guarantees.
+ * When the provider implements the optional {@link SAXTransformerFactory} extension, the returned factory does too. Its {@code newTransformerHandler},
+ * {@code newTemplatesHandler} and {@code newXMLFilter} methods produce objects carrying the same guarantees. Otherwise, the factory exposes only the
+ * standard {@link TransformerFactory} API.
  * </p>
  * <p>
  * This class is not itself a {@link TransformerFactory}, so it inherits none of the static JAXP factory methods. A caller therefore cannot obtain an unsecured
- * factory through this class by calling a method such as {@code newDefaultInstance()}. The secure factories are instances of a nested, non-public wrapper
- * class.
+ * factory through this class by calling a method such as {@code newDefaultInstance()}. The secure factories are instances of private nested classes.
  * </p>
  *
  * @see org.apache.commons.xml.secure
@@ -96,58 +96,14 @@ import org.xml.sax.XMLReader;
 public final class SecureTransformerFactory {
 
     /**
-     * {@link TransformerFactory} wrapper that rewrites every Source-taking entry point through {@link SecureSAXParserFactory#secure(Source, boolean)} before
-     * delegating.
+     * Adds the optional SAX methods to the secure standard factory.
      *
      * <p>
-     * Used by providers whose underlying TrAX implementation pulls a new {@code SAXParserFactory.newInstance()} for any Source that is not already a
-     * {@link SAXSource} carrying its own {@link XMLReader}, and only sets {@link javax.xml.XMLConstants#FEATURE_SECURE_PROCESSING FSP} on the resulting reader.
-     * Wrapping the factory and rewriting the Source upstream guarantees the parse runs through an {@link org.apache.commons.xml.secure}-secured reader instead.
+     * {@link SecureTransformerHandler} and {@link SecureTemplatesHandler} protect the transformers and templates exposed by the handlers.
+     * {@link SecureXMLFilter} runs a {@link SecureTransformer} and supplies a secure input reader when the caller has not set a parent reader.
      * </p>
-     * <p>
-     * Three layers cooperate:
-     * </p>
-     * <ol>
-     *   <li>{@link SecureTransformerFactory} rewrites the Source on every entry point that compiles a stylesheet or transforms a one-shot input.</li>
-     *   <li>{@link SecureTemplates} returns a {@link SecureTransformer} from {@link Templates#newTransformer()} so runtime source parsing is also covered, and
-     *       restores the factory's URIResolver onto the produced Transformer (which the underlying implementation typically does not propagate through
-     *       {@code Templates}).</li>
-     *   <li>{@link SecureTransformer} rewrites the Source on every {@link Transformer#transform(Source, javax.xml.transform.Result)} call.</li>
-     * </ol>
-     * <p>
-     * The {@link SAXTransformerFactory} extension products ride the same wrappers: {@code newTransformerHandler}/{@code newTemplatesHandler} products are
-     * wrapped ({@link SecureTransformerHandler}, {@link SecureTemplatesHandler}) so the {@link Transformer}/{@link Templates} they expose carry the resolver
-     * floor, and {@code newXMLFilter} returns a {@link SecureXMLFilter} composed from these wrappers instead of the implementation's filter, which would
-     * self-provision an unsecured input reader.
-     * </p>
-     *
-     * <h2>Caveats</h2>
-     * <ul>
-     *   <li>A {@link SAXSource} that carries its own {@link XMLReader} is trusted as-is: the caller is expected to supply a secure reader (via
-     * {@link SecureSAXParserFactory#newInstance()}) in that case. The same applies to the SAX events a caller feeds into a handler, and to a parent reader a
-     *       caller sets on a returned {@link XMLFilter}. The exception is {@code getAssociatedStylesheet} on an engine that drops the reader (Apache Xalan, and
-     * the JDK's XSLTC on Java 8): there the document is pre-parsed into a DOM instead, since the reader would otherwise be replaced by the engine's own.</li>
-     * </ul>
      */
-    private static final class Wrapper extends SAXTransformerFactory {
-
-        /**
-         * Whether the delegate recognizes {@value SecureSAXParserFactory#OVERRIDE_DEFAULT_PARSER}, probed with a same-value {@code setFeature}:
-         * {@code TransformerFactory.getFeature} cannot signal an unrecognized name (it returns {@code false}), while every implementation rejects a
-         * {@code setFeature} for a name it does not support (Xalan with {@link TransformerConfigurationException}, Saxon with its own unchecked exception).
-         *
-         * @param factory The delegate factory.
-         * @return Whether the delegate recognizes the feature.
-         */
-        private static boolean probeOverrideDefaultParser(final SAXTransformerFactory factory) {
-            try {
-                factory.setFeature(SecureSAXParserFactory.OVERRIDE_DEFAULT_PARSER,
-                        factory.getFeature(SecureSAXParserFactory.OVERRIDE_DEFAULT_PARSER));
-                return true;
-            } catch (final Exception e) {
-                return false;
-            }
-        }
+    private static final class SaxWrapper extends SAXTransformerFactory {
 
         /**
          * Returns the value, or reports its absence in the TrAX shape.
@@ -171,6 +127,198 @@ public final class SecureTransformerFactory {
         }
 
         private final SAXTransformerFactory delegate;
+        private final Wrapper standard;
+
+        /**
+         * Wraps the same provider for both the standard and SAX entry points so they share the caller's settings and URI resolver.
+         *
+         * @param delegate    The provider of the SAX extension.
+         * @param emptySource The supplier of empty sources, or {@code null} for the default empty DOM.
+         */
+        private SaxWrapper(final SAXTransformerFactory delegate, final Supplier<Source> emptySource) {
+            this.delegate = delegate;
+            this.standard = new Wrapper(delegate, emptySource);
+        }
+
+        @Override
+        public Source getAssociatedStylesheet(final Source source, final String media, final String title, final String charset)
+                throws TransformerConfigurationException {
+            return standard.getAssociatedStylesheet(source, media, title, charset);
+        }
+
+        @Override
+        public Object getAttribute(final String name) {
+            return standard.getAttribute(name);
+        }
+
+        @Override
+        public ErrorListener getErrorListener() {
+            return standard.getErrorListener();
+        }
+
+        @Override
+        public boolean getFeature(final String name) {
+            return standard.getFeature(name);
+        }
+
+        @Override
+        public URIResolver getURIResolver() {
+            return standard.getURIResolver();
+        }
+
+        @Override
+        public Templates newTemplates(final Source source) throws TransformerConfigurationException {
+            return standard.newTemplates(source);
+        }
+
+        @Override
+        public TemplatesHandler newTemplatesHandler() throws TransformerConfigurationException {
+            // newTemplatesHandler() should never return null for a specification-compliant factory.
+            final TemplatesHandler handler = delegate.newTemplatesHandler();
+            return handler == null ? null : new SecureTemplatesHandler(handler, getURIResolver(), standard.emptySource, standard.overrideDefaultParser());
+        }
+
+        @Override
+        public Transformer newTransformer() throws TransformerConfigurationException {
+            return standard.newTransformer();
+        }
+
+        @Override
+        public Transformer newTransformer(final Source source) throws TransformerConfigurationException {
+            return standard.newTransformer(source);
+        }
+
+        @Override
+        public TransformerHandler newTransformerHandler() throws TransformerConfigurationException {
+            return secure(delegate.newTransformerHandler());
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @throws FactoryConfigurationError Thrown from a factory in case of a {@link java.util.ServiceConfigurationError service
+         *                                   configuration error} or if the implementation is not available or cannot be instantiated.
+         */
+        @Override
+        public TransformerHandler newTransformerHandler(final Source source) throws TransformerConfigurationException {
+            return secure(delegate.newTransformerHandler(SecureSAXParserFactory.secure(source, standard.overrideDefaultParser())));
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * <p>
+         * Most implementations reject a {@link Templates} they did not compile, some in the TrAX shape, others by casting it or its Transformer to their
+         * own type. Both reach the caller as a {@link TransformerConfigurationException}.
+         * </p>
+         */
+        @Override
+        public TransformerHandler newTransformerHandler(final Templates templates) throws TransformerConfigurationException {
+            // Implementations:
+            // - cast templates.newTransformer() to their own Transformer type, so hand them the wrapped implementation Templates, not the wrapper;
+            // - raise NullPointerException for a null argument, except Saxon; rejecting it here keeps that uniform, as on the other methods.
+            final Templates unwrapped = unwrap(Objects.requireNonNull(templates, "templates"));
+            try {
+                return secure(delegate.newTransformerHandler(unwrapped));
+            } catch (final ClassCastException e) {
+                throw new TransformerConfigurationException("Failed to create a TransformerHandler from a Templates of type "
+                        + unwrapped.getClass().getName(), e);
+            }
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @throws FactoryConfigurationError Thrown from a factory in case of a {@link java.util.ServiceConfigurationError service
+         *                                   configuration error} or if the implementation is not available or cannot be instantiated.
+         */
+        @Override
+        public XMLFilter newXMLFilter(final Source source) throws TransformerConfigurationException {
+            return newXMLFilter(required(newTemplates(source), "Templates"));
+        }
+
+        @Override
+        public XMLFilter newXMLFilter(final Templates templates) throws TransformerConfigurationException {
+            final Transformer transformer = required(templates.newTransformer(), "Transformer");
+            return new SecureXMLFilter(transformer instanceof SecureTransformer
+                    ? (SecureTransformer) transformer
+                    : new SecureTransformer(transformer, getURIResolver(), standard.emptySource, standard.overrideDefaultParser()));
+        }
+
+        private TransformerHandler secure(final TransformerHandler handler) {
+            return handler == null ? null : new SecureTransformerHandler(handler, getURIResolver(), standard.emptySource, standard.overrideDefaultParser());
+        }
+
+        @Override
+        public void setAttribute(final String name, final Object value) {
+            standard.setAttribute(name, value);
+        }
+
+        @Override
+        public void setErrorListener(final ErrorListener listener) {
+            standard.setErrorListener(listener);
+        }
+
+        @Override
+        public void setFeature(final String name, final boolean value) throws TransformerConfigurationException {
+            standard.setFeature(name, value);
+        }
+
+        @Override
+        public void setURIResolver(final URIResolver resolver) {
+            standard.setURIResolver(resolver);
+        }
+    }
+
+    /**
+     * {@link TransformerFactory} wrapper that rewrites every Source-taking entry point through {@link SecureSAXParserFactory#secure(Source, boolean)} before
+     * delegating.
+     *
+     * <p>
+     * Used by providers whose underlying TrAX implementation pulls a new {@code SAXParserFactory.newInstance()} for any Source that is not already a
+     * {@link SAXSource} carrying its own {@link XMLReader}, and only sets {@link javax.xml.XMLConstants#FEATURE_SECURE_PROCESSING FSP} on the resulting reader.
+     * Wrapping the factory and rewriting the Source upstream guarantees the parse runs through an {@link org.apache.commons.xml.secure}-secured reader instead.
+     * </p>
+     * <p>
+     * Three layers cooperate:
+     * </p>
+     * <ol>
+     *   <li>{@link SecureTransformerFactory} rewrites the Source on every entry point that compiles a stylesheet or transforms a one-shot input.</li>
+     *   <li>{@link SecureTemplates} returns a {@link SecureTransformer} from {@link Templates#newTransformer()} so runtime source parsing is also covered, and
+     *       restores the factory's URIResolver onto the produced Transformer (which the underlying implementation typically does not propagate through
+     *       {@code Templates}).</li>
+     *   <li>{@link SecureTransformer} rewrites the Source on every {@link Transformer#transform(Source, javax.xml.transform.Result)} call.</li>
+     * </ol>
+     *
+     * <h2>Caveats</h2>
+     * <ul>
+     *   <li>A {@link SAXSource} that carries its own {@link XMLReader} is trusted as-is: the caller is expected to supply a secure reader (via
+     * {@link SecureSAXParserFactory#newInstance()}) in that case. The same applies to the SAX events a caller feeds into a handler, and to a parent reader a
+     *       caller sets on a returned {@link XMLFilter}. The exception is {@code getAssociatedStylesheet} on an engine that drops the reader (Apache Xalan, and
+     * the JDK's XSLTC on Java 8): there the document is pre-parsed into a DOM instead, since the reader would otherwise be replaced by the engine's own.</li>
+     * </ul>
+     */
+    private static final class Wrapper extends TransformerFactory {
+
+        /**
+         * Whether the delegate recognizes {@value SecureSAXParserFactory#OVERRIDE_DEFAULT_PARSER}, probed with a same-value {@code setFeature}:
+         * {@code TransformerFactory.getFeature} cannot signal an unrecognized name (it returns {@code false}), while every implementation rejects a
+         * {@code setFeature} for a name it does not support (Xalan with {@link TransformerConfigurationException}, Saxon with its own unchecked exception).
+         *
+         * @param factory The delegate factory.
+         * @return Whether the delegate recognizes the feature.
+         */
+        private static boolean probeOverrideDefaultParser(final TransformerFactory factory) {
+            try {
+                factory.setFeature(SecureSAXParserFactory.OVERRIDE_DEFAULT_PARSER,
+                        factory.getFeature(SecureSAXParserFactory.OVERRIDE_DEFAULT_PARSER));
+                return true;
+            } catch (final Exception e) {
+                return false;
+            }
+        }
+
+        private final TransformerFactory delegate;
 
         /**
          * Empty-{@link Source} supplier for the resolver floor, threaded onto every produced Templates/Transformer; {@code null} means the default empty DOM.
@@ -187,22 +335,11 @@ public final class SecureTransformerFactory {
         /**
          * Constructs a new instance.
          *
-         * @param delegate The delegate to wrap; must not be {@code null}.
+         * @param delegate    The provider to wrap.
+         * @param emptySource The supplier of empty sources, or {@code null} for the default empty DOM.
          * @throws NullPointerException Thrown if {@code delegate} is {@code null}.
          */
-        private Wrapper(final SAXTransformerFactory delegate) {
-            this(delegate, null);
-        }
-
-        /**
-         * Constructs a new instance.
-         *
-         * @param delegate    The delegate to wrap; must not be {@code null}.
-         * @param emptySource The empty-{@link Source} supplier for the resolver floor, threaded onto every produced Templates/Transformer; {@code null} means
-         * the                    default empty DOM.
-         * @throws NullPointerException Thrown if {@code delegate} is {@code null}.
-         */
-        private Wrapper(final SAXTransformerFactory delegate, final Supplier<Source> emptySource) {
+        private Wrapper(final TransformerFactory delegate, final Supplier<Source> emptySource) {
             this.delegate = Objects.requireNonNull(delegate, "delegate");
             this.emptySource = emptySource;
             this.supportsOverrideDefaultParser = probeOverrideDefaultParser(delegate);
@@ -306,12 +443,27 @@ public final class SecureTransformerFactory {
 
         @Override
         public boolean getFeature(final String name) {
-            return delegate.getFeature(name);
+            return !isUnsupportedSaxFeature(name) && delegate.getFeature(name);
         }
 
         @Override
         public URIResolver getURIResolver() {
             return floor.getDelegate();
+        }
+
+        /**
+         * Tests whether the feature requires SAX methods that the provider does not expose.
+         *
+         * <p>
+         * A basic provider can forward feature requests to a SAX-capable engine. No setting can add the engine's handler or filter methods to the provider.
+         * </p>
+         *
+         * @param name The feature name.
+         * @return Whether the factory lacks the required SAX extension.
+         */
+        private boolean isUnsupportedSaxFeature(final String name) {
+            return !(delegate instanceof SAXTransformerFactory)
+                    && (SAXTransformerFactory.FEATURE.equals(name) || SAXTransformerFactory.FEATURE_XMLFILTER.equals(name));
         }
 
         /**
@@ -325,13 +477,6 @@ public final class SecureTransformerFactory {
             // newTemplates() should never return null for a specification-compliant factory.
             final Templates templates = delegate.newTemplates(SecureSAXParserFactory.secure(source, overrideDefaultParser()));
             return templates == null ? null : new SecureTemplates(templates, getURIResolver(), emptySource, overrideDefaultParser());
-        }
-
-        @Override
-        public TemplatesHandler newTemplatesHandler() throws TransformerConfigurationException {
-            // newTemplatesHandler() should never return null for a specification-compliant factory.
-            final TemplatesHandler handler = delegate.newTemplatesHandler();
-            return handler == null ? null : new SecureTemplatesHandler(handler, getURIResolver(), emptySource, overrideDefaultParser());
         }
 
         @Override
@@ -355,63 +500,6 @@ public final class SecureTransformerFactory {
             return transformer == null ? null : new SecureTransformer(transformer, getURIResolver(), emptySource, overrideDefaultParser());
         }
 
-        @Override
-        public TransformerHandler newTransformerHandler() throws TransformerConfigurationException {
-            return secure(delegate.newTransformerHandler());
-        }
-
-        /**
-         * {@inheritDoc}
-         *
-         * @throws FactoryConfigurationError Thrown from a factory in case of a {@link java.util.ServiceConfigurationError service
-         *                                   configuration error} or if the implementation is not available or cannot be instantiated.
-         */
-        @Override
-        public TransformerHandler newTransformerHandler(final Source source) throws TransformerConfigurationException {
-            return secure(delegate.newTransformerHandler(SecureSAXParserFactory.secure(source, overrideDefaultParser())));
-        }
-
-        /**
-         * {@inheritDoc}
-         *
-         * <p>
-         * Most implementations reject a {@link Templates} they did not compile, some in the TrAX shape, others by casting it or its Transformer to their
-         * own type. Both reach the caller as a {@link TransformerConfigurationException}.
-         * </p>
-         */
-        @Override
-        public TransformerHandler newTransformerHandler(final Templates templates) throws TransformerConfigurationException {
-            // Implementations:
-            // - cast templates.newTransformer() to their own Transformer type, so hand them the wrapped implementation Templates, not the wrapper;
-            // - raise NullPointerException for a null argument, except Saxon; rejecting it here keeps that uniform, as on the other methods.
-            final Templates unwrapped = unwrap(Objects.requireNonNull(templates, "templates"));
-            try {
-                return secure(delegate.newTransformerHandler(unwrapped));
-            } catch (final ClassCastException e) {
-                throw new TransformerConfigurationException("Failed to create a TransformerHandler from a Templates of type "
-                        + unwrapped.getClass().getName(), e);
-            }
-        }
-
-        /**
-         * {@inheritDoc}
-         *
-         * @throws FactoryConfigurationError Thrown from a factory in case of a {@link java.util.ServiceConfigurationError service
-         *                                   configuration error} or if the implementation is not available or cannot be instantiated.
-         */
-        @Override
-        public XMLFilter newXMLFilter(final Source source) throws TransformerConfigurationException {
-            return newXMLFilter(required(newTemplates(source), "Templates"));
-        }
-
-        @Override
-        public XMLFilter newXMLFilter(final Templates templates) throws TransformerConfigurationException {
-            final Transformer transformer = required(templates.newTransformer(), "Transformer");
-            return new SecureXMLFilter(transformer instanceof SecureTransformer
-                    ? (SecureTransformer) transformer
-                    : new SecureTransformer(transformer, getURIResolver(), emptySource, overrideDefaultParser()));
-        }
-
         /**
          * Tests whether parsers should be instantiated via {@code newInstance()} instead of {@code newDefaultInstance()}.
          *
@@ -424,10 +512,6 @@ public final class SecureTransformerFactory {
          */
         private boolean overrideDefaultParser() {
             return !supportsOverrideDefaultParser || delegate.getFeature(SecureSAXParserFactory.OVERRIDE_DEFAULT_PARSER);
-        }
-
-        private TransformerHandler secure(final TransformerHandler handler) {
-            return handler == null ? null : new SecureTransformerHandler(handler, getURIResolver(), emptySource, overrideDefaultParser());
         }
 
         /**
@@ -474,9 +558,11 @@ public final class SecureTransformerFactory {
             delegate.setErrorListener(listener);
         }
 
-
         @Override
         public void setFeature(final String name, final boolean value) throws TransformerConfigurationException {
+            if (isUnsupportedSaxFeature(name)) {
+                throw new TransformerConfigurationException("Unsupported SAX transformer factory feature " + name);
+            }
             delegate.setFeature(name, value);
         }
 
@@ -529,7 +615,8 @@ public final class SecureTransformerFactory {
      * Applies capability-driven secure settings to any {@link TransformerFactory} on the classpath.
      *
      * <p>
-     * Rather than branching on the implementation class, this method probes what the factory supports and adapts:
+     * All providers use the standard {@link Wrapper}. Providers that implement {@link SAXTransformerFactory} also use {@link SaxWrapper} for handlers
+     * and filters.
      * </p>
      * <ul>
      * <li><strong>Saxon</strong> ({@code net.sf.saxon}): recognized by package prefix and handed to {@link SaxonProvider#configure(TransformerFactory)} for the
@@ -553,15 +640,11 @@ public final class SecureTransformerFactory {
     static TransformerFactory secure(final TransformerFactory factory) {
         // Required: enables secure processing (XSLTC runtime limits; Xalan's extension-function block).
         setFeature(factory, XMLConstants.FEATURE_SECURE_PROCESSING, true);
-        if (SaxonProvider.isSaxon(factory.getClass())) {
-            // Saxon keeps its vendor Configuration for the channels JAXP cannot close,
-            // then goes through the same wrapper as every other implementation for the URIResolver floor;
-            // EmptySource is the empty-source shape Saxon's consumers expect.
-            return new Wrapper((SAXTransformerFactory) SaxonProvider.configure(factory), SaxonProvider.emptySourceSupplier());
-        }
-        // Required: source/stylesheet parsing provisions its own SAX reader otherwise; the wrapper routes every Source through a secure one and installs the
-        // ignore-all URIResolver floor (blocking xsl:import/include at compile time and document() at runtime) that a caller-set resolver cannot remove.
-        return new Wrapper((SAXTransformerFactory) factory);
+        final boolean saxon = SaxonProvider.isSaxon(factory.getClass());
+        final TransformerFactory provider = saxon ? SaxonProvider.configure(factory) : factory;
+        final Supplier<Source> emptySource = saxon ? SaxonProvider.emptySourceSupplier() : null;
+        // Accepting SAXSource input does not require a provider to implement the optional handler and filter API.
+        return provider instanceof SAXTransformerFactory ? new SaxWrapper((SAXTransformerFactory) provider, emptySource) : new Wrapper(provider, emptySource);
     }
 
     private static void setFeature(final TransformerFactory factory, final String feature, final boolean value) {
