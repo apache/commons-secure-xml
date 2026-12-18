@@ -390,7 +390,10 @@ class SecureTransformerFactoryTest {
 
     @Test
     void wrapsEveryStandardAndSaxFactoryProduct() throws Exception {
+        final TransformerFactory provider = TransformerFactory.newInstance();
         final SAXTransformerFactory factory = (SAXTransformerFactory) SecureTransformerFactory.newInstance();
+        assertEquals(provider.getFeature(SAXTransformerFactory.FEATURE), factory.getFeature(SAXTransformerFactory.FEATURE));
+        assertEquals(provider.getFeature(SAXTransformerFactory.FEATURE_XMLFILTER), factory.getFeature(SAXTransformerFactory.FEATURE_XMLFILTER));
         final URIResolver resolver = (href, base) -> null;
         factory.setURIResolver(resolver);
         assertSame(resolver, factory.getURIResolver());
@@ -412,7 +415,7 @@ class SecureTransformerFactoryTest {
         assertInstanceOf(SecureTransformerHandler.class, factory.newTransformerHandler(templates));
         assertInstanceOf(SecureXMLFilter.class, factory.newXMLFilter(stylesheet()));
         assertInstanceOf(SecureXMLFilter.class, factory.newXMLFilter(templates));
-        final Templates rawTemplates = TransformerFactory.newInstance().newTemplates(stylesheet());
+        final Templates rawTemplates = provider.newTemplates(stylesheet());
         assertInstanceOf(SecureXMLFilter.class, factory.newXMLFilter(rawTemplates));
         associatedStylesheet(factory, new StreamSource(new StringReader("<root/>")));
         assertInstanceOf(SecureTransformer.class, SecureTransformerFactory.newInstance().newTransformer());

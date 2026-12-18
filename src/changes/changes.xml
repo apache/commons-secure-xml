@@ -38,6 +38,7 @@ The <action> type attribute can be add, update, fix, or remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Preserve the XPath provider's typed results for XPath.evaluateExpression and XPathExpression.evaluateExpression on Java 9 and later.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Fix TransformerFactory.getAssociatedStylesheet to preserve the stylesheet supplied by a URIResolver without resolving its system ID a second time.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Resolve relative entity system identifiers inside JARs and escape spaces before passing absolute identifiers to a plain EntityResolver.</action>
+      <action type="fix" dev="ggregory" due-to="Gary Gregory">Fix SecureTransformerFactory to support TransformerFactory providers that do not implement the optional SAXTransformerFactory extension.</action>
       <!-- ADD -->
       <!-- UPDATE -->
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump Apache Commons Parent from 107 to 108 (#127).</action>
