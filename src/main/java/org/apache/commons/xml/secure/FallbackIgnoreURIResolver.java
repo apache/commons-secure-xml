@@ -18,6 +18,7 @@
 package org.apache.commons.xml.secure;
 
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -88,6 +89,11 @@ final class FallbackIgnoreURIResolver implements URIResolver {
     private final BooleanSupplier overrideDefaultParser;
 
     /**
+     * Records sources returned to the current associated stylesheet scan, or {@code null} outside a scan.
+     */
+    private Consumer<Source> associatedSourceRecorder;
+
+    /**
      * Constructs a new resolver.
      *
      * @param delegate         The resolver to delegate resolution to; may be {@code null}.
@@ -119,6 +125,29 @@ final class FallbackIgnoreURIResolver implements URIResolver {
      */
     @Override
     public Source resolve(final String href, final String base) throws TransformerException {
+        if (associatedSourceRecorder == null) {
+            return resolveSource(href, base);
+        }
+        // Keep includes and imports from any stylesheet compiled inside the caller's resolver out of the scan.
+        final Consumer<Source> recorder = setAssociatedSourceRecorder(null);
+        try {
+            final Source source = resolveSource(href, base);
+            recorder.accept(source);
+            return source;
+        } finally {
+            setAssociatedSourceRecorder(recorder);
+        }
+    }
+
+    /**
+     * Resolves a reference through the caller's resolver and applies the security settings to the result.
+     *
+     * @param href The URI reference.
+     * @param base The base URI.
+     * @return The secured source or an empty source for a declined reference.
+     * @throws TransformerException If resolution fails or unresolved references are forbidden.
+     */
+    private Source resolveSource(final String href, final String base) throws TransformerException {
         final Source resolved = delegate != null ? delegate.resolve(href, base) : null;
         if (resolved != null) {
             // The implementation parses the opted-in handle with an internal reader at its own defaults; the rewrite hands it a secure reader instead.
@@ -128,6 +157,18 @@ final class FallbackIgnoreURIResolver implements URIResolver {
             throw new TransformerException(SecureException.forbidden("uri", null, null, href, base));
         }
         return emptySource.get();
+    }
+
+    /**
+     * Sets the destination for sources returned during an associated stylesheet scan.
+     *
+     * @param recorder The callback for this scan, or {@code null} to suspend recording.
+     * @return The previous callback to restore when the scan finishes.
+     */
+    Consumer<Source> setAssociatedSourceRecorder(final Consumer<Source> recorder) {
+        final Consumer<Source> previous = associatedSourceRecorder;
+        associatedSourceRecorder = recorder;
+        return previous;
     }
 
     /**

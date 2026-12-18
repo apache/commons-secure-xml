@@ -17,6 +17,7 @@
 
 package org.apache.commons.xml.secure;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -26,9 +27,14 @@ import static org.mockito.Mockito.when;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.function.Consumer;
 
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
+import javax.xml.transform.Source;
 import javax.xml.transform.TransformerException;
 import javax.xml.transform.URIResolver;
 import javax.xml.transform.dom.DOMSource;
@@ -52,6 +58,31 @@ class FallbackIgnoreURIResolverTest {
         final InvocationTargetException exception = assertThrows(InvocationTargetException.class, () -> method.invoke(null, factory));
         final IllegalStateException error = (IllegalStateException) exception.getCause();
         assertSame(failure, error.getCause());
+    }
+
+    /**
+     * Checks that a lookup made inside a caller's resolver cannot authorize an unrelated source for the surrounding stylesheet scan.
+     *
+     * @throws TransformerException If resolution fails.
+     */
+    @Test
+    void recordsOnlyDirectStylesheetResolutions() throws TransformerException {
+        final FallbackIgnoreURIResolver resolver = new FallbackIgnoreURIResolver(null, null, () -> false);
+        final DOMSource stylesheet = new DOMSource();
+        final DOMSource nested = new DOMSource();
+        resolver.setDelegate((href, base) -> {
+            if ("nested.xsl".equals(href)) {
+                return nested;
+            }
+            assertSame(nested, resolver.resolve("nested.xsl", base));
+            return stylesheet;
+        });
+        final List<Source> recorded = new ArrayList<>();
+        final Consumer<Source> recorder = recorded::add;
+        assertNull(resolver.setAssociatedSourceRecorder(recorder));
+        assertSame(stylesheet, resolver.resolve("theme.xsl", "file:/styles/input.xml"));
+        assertSame(recorder, resolver.setAssociatedSourceRecorder(null));
+        assertEquals(Collections.singletonList(stylesheet), recorded);
     }
 
     @Test

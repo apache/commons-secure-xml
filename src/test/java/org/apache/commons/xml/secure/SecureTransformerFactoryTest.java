@@ -25,7 +25,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.StringReader;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
@@ -36,6 +38,7 @@ import javax.xml.transform.Source;
 import javax.xml.transform.Templates;
 import javax.xml.transform.Transformer;
 import javax.xml.transform.TransformerConfigurationException;
+import javax.xml.transform.TransformerException;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.URIResolver;
 import javax.xml.transform.dom.DOMSource;
@@ -47,8 +50,11 @@ import javax.xml.transform.stream.StreamSource;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.xml.sax.InputSource;
 import org.xml.sax.XMLFilter;
+import org.xml.sax.XMLReader;
 
 /**
  * Tests {@link SecureTransformerFactory}.
@@ -180,6 +186,61 @@ class SecureTransformerFactoryTest {
                 "<xsl:stylesheet version='1.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'>" + "<xsl:template match='/'/></xsl:stylesheet>"));
     }
 
+    /**
+     * Checks that a scan can return an earlier resolver result, but a fresh URI-only source with the same system ID still needs authorization.
+     *
+     * @param reuse Whether the provider returns the first resolver result or a new source naming the same URI.
+     * @throws TransformerConfigurationException If scanning the document fails.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void checksAssociatedStylesheetByIdentity(final boolean reuse) throws TransformerConfigurationException {
+        final NullProductsFactory provider = new NullProductsFactory() {
+            @Override
+            public Source getAssociatedStylesheet(final Source source, final String media, final String title, final String charset)
+                    throws TransformerConfigurationException {
+                try {
+                    final Source first = getURIResolver().resolve("first.xsl", source.getSystemId());
+                    getURIResolver().resolve("second.xsl", source.getSystemId());
+                    return reuse ? first : new SAXSource(new InputSource(first.getSystemId()));
+                } catch (final TransformerException e) {
+                    throw new TransformerConfigurationException(e);
+                }
+            }
+        };
+        final TransformerFactory factory = SecureTransformerFactory.secure(provider);
+        final URIResolver installed = provider.getURIResolver();
+        final DOMSource first = new DOMSource(SecureDocumentBuilderFactory.newNSDocumentBuilder().newDocument(), "file:/styles/resolved.xsl");
+        factory.setURIResolver((href, base) -> "first.xsl".equals(href) ? first : null);
+        final Source associated = factory.getAssociatedStylesheet(AttackTestSupport.streamSource("<root/>"), null, null, null);
+        if (reuse) {
+            assertSame(first, associated);
+        } else {
+            assertNull(associated.getSystemId());
+        }
+        assertSame(installed, provider.getURIResolver());
+    }
+
+    /**
+     * Checks that a transformer compiled inside a resolver callback retains the caller's resolver after the scan and a factory reconfiguration.
+     *
+     * @throws TransformerConfigurationException If the scan or stylesheet compilation fails.
+     */
+    @Test
+    void preservesCallerResolverOnTransformerCreatedDuringScan() throws TransformerConfigurationException {
+        final TransformerFactory factory = SecureTransformerFactory.newInstance();
+        final List<Transformer> created = new ArrayList<>();
+        final URIResolver resolver = (href, base) -> {
+            created.add(factory.newTransformer(stylesheet()));
+            return stylesheet();
+        };
+        factory.setURIResolver(resolver);
+        factory.getAssociatedStylesheet(AttackTestSupport.resourceSource("associated-stylesheet-plain.xml"), null, null, null);
+        factory.setURIResolver(null);
+        assertEquals(1, created.size());
+        assertSame(resolver, created.get(0).getURIResolver());
+    }
+
     @Test
     void preservesNullResultsFromEveryWrappableProduct() throws Exception {
         final SAXTransformerFactory factory = (SAXTransformerFactory) SecureTransformerFactory.secure(new NullProductsFactory());
@@ -258,6 +319,38 @@ class SecureTransformerFactoryTest {
         final SAXTransformerFactory factory = (SAXTransformerFactory) SecureTransformerFactory.newInstance();
         // A filter has no null to hand back, so the null the wrappers preserve from Templates is reported in the TrAX shape instead.
         assertThrows(TransformerConfigurationException.class, () -> factory.newXMLFilter(templates));
+    }
+
+    /**
+     * Checks that a failed scan releases its sources and restores the original reader even if the provider saw the same source twice.
+     */
+    @Test
+    void restoresResolverAfterAssociatedStylesheetFailure() {
+        final XMLReader reader = SecureSAXParserFactory.newNSXMLReader();
+        final SAXSource stylesheet = new SAXSource(reader, new InputSource("file:/styles/resolved.xsl"));
+        final NullProductsFactory provider = new NullProductsFactory() {
+            @Override
+            public Source getAssociatedStylesheet(final Source source, final String media, final String title, final String charset)
+                    throws TransformerConfigurationException {
+                try {
+                    final Source first = getURIResolver().resolve("first.xsl", source.getSystemId());
+                    assertSame(stylesheet, first);
+                    stylesheet.setXMLReader(SecureSAXParserFactory.newNSXMLReader());
+                    assertSame(stylesheet, getURIResolver().resolve("second.xsl", source.getSystemId()));
+                } catch (final TransformerException e) {
+                    throw new AssertionError(e);
+                }
+                throw new TransformerConfigurationException("Scan failed");
+            }
+        };
+        final TransformerFactory factory = SecureTransformerFactory.secure(provider);
+        factory.setURIResolver((href, base) -> stylesheet);
+        final FallbackIgnoreURIResolver installed = assertInstanceOf(FallbackIgnoreURIResolver.class, provider.getURIResolver());
+        assertThrows(TransformerConfigurationException.class,
+                () -> factory.getAssociatedStylesheet(AttackTestSupport.streamSource("<root/>"), null, null, null));
+        assertSame(reader, stylesheet.getXMLReader());
+        assertSame(installed, provider.getURIResolver());
+        assertNull(installed.setAssociatedSourceRecorder(null));
     }
 
     @Test

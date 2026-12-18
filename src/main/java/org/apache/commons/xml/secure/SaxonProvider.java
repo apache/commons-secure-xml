@@ -29,6 +29,7 @@ import org.xml.sax.XMLReader;
 import net.sf.saxon.Configuration;
 import net.sf.saxon.functions.CollectionFn;
 import net.sf.saxon.jaxp.SaxonTransformerFactory;
+import net.sf.saxon.lib.AugmentedSource;
 import net.sf.saxon.lib.CollectionFinder;
 import net.sf.saxon.lib.EmptySource;
 import net.sf.saxon.lib.Feature;
@@ -71,6 +72,16 @@ final class SaxonProvider {
 
         private static Supplier<Source> emptySourceSupplier() {
             return EmptySource::getInstance;
+        }
+
+        /**
+         * Gets the source behind Saxon's fragment filter.
+         *
+         * @param source The result of the stylesheet scan.
+         * @return The contained source, or the original source if it is unwrapped.
+         */
+        private static Source unwrap(final Source source) {
+            return source instanceof AugmentedSource ? ((AugmentedSource) source).getContainedSource() : source;
         }
     }
 
@@ -168,6 +179,16 @@ final class SaxonProvider {
     static boolean isSaxon(final Class<?> factoryClass) {
         final String name = factoryClass.getName();
         return name.startsWith("net.sf.saxon.") || name.startsWith("com.saxonica.");
+    }
+
+    /**
+     * Gets the source to compare with the resolver results when Saxon wraps a stylesheet reference containing a fragment.
+     *
+     * @param source The result of the stylesheet scan.
+     * @return The contained source, or the original source if it is unwrapped.
+     */
+    static Source unwrap(final Source source) {
+        return SaxonProviderConfigurer.unwrap(source);
     }
 
     private SaxonProvider() {
