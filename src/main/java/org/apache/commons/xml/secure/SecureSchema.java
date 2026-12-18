@@ -43,10 +43,11 @@ final class SecureSchema extends ParserSchema {
      * Identifies a compiled Xerces schema whose grammars are fixed. A schema created without sources or configured to load additional grammars
      * needs the resolver on {@link SecureValidatorHandler} for instance-supplied schema locations.
      *
+     * @param schema the compiled schema.
      * @param factory the factory that compiled the schema, or {@code null} for a schema created without sources.
      * @return the matching parser factory package prefix, or {@code null} to keep the wrapper.
      */
-    private static String getParserPackage(final SchemaFactory factory) {
+    private static String getParserPackage(final Schema schema, final SchemaFactory factory) {
         if (factory == null) {
             return null;
         }
@@ -61,6 +62,11 @@ final class SecureSchema extends ParserSchema {
         }
         try {
             return factory.getFeature(USE_GRAMMAR_POOL_ONLY) ? prefix : null;
+        } catch (final SAXNotRecognizedException | SAXNotSupportedException e) {
+            // Some OpenJDK 8 builds expose this feature only on the compiled schema's validator.
+        }
+        try {
+            return schema.newValidator().getFeature(USE_GRAMMAR_POOL_ONLY) ? prefix : null;
         } catch (final SAXNotRecognizedException | SAXNotSupportedException e) {
             return null;
         }
@@ -85,8 +91,8 @@ final class SecureSchema extends ParserSchema {
      * @throws NullPointerException if {@code delegate} is {@code null}.
      */
     SecureSchema(final Schema delegate, final boolean overrideDefaultParser, final SchemaFactory factory) {
-        this.parserPackage = getParserPackage(factory);
         this.delegate = Objects.requireNonNull(delegate, "delegate");
+        this.parserPackage = getParserPackage(delegate, factory);
         this.overrideDefaultParser = overrideDefaultParser;
     }
 

@@ -57,6 +57,8 @@ import org.xml.sax.Attributes;
 import org.xml.sax.EntityResolver;
 import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
+import org.xml.sax.SAXNotRecognizedException;
+import org.xml.sax.SAXNotSupportedException;
 import org.xml.sax.SAXParseException;
 import org.xml.sax.XMLReader;
 import org.xml.sax.ext.Attributes2Impl;
@@ -119,6 +121,24 @@ class SchemaAttachmentTest {
                 + "<xs:element name='item' type='xs:string'/></xs:schema>");
         other.setSystemId("urn:other-schema");
         return factory.newSchema(new Source[] {streamSource(XSD), other});
+    }
+
+    /**
+     * Checks the underlying provider directly so a failure in the secure wrapper cannot cause a test to skip.
+     * Some OpenJDK 8 factories always compile fixed grammars from sources and do not expose this setting.
+     *
+     * @return whether the provider allows additional grammars during validation.
+     * @throws SAXException if the provider cannot enable secure processing.
+     */
+    private static boolean supportsAdditionalGrammars() throws SAXException {
+        final SchemaFactory factory = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
+        factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+        try {
+            factory.setFeature(USE_GRAMMAR_POOL_ONLY, false);
+            return true;
+        } catch (final SAXNotRecognizedException | SAXNotSupportedException e) {
+            return false;
+        }
     }
 
     /**
@@ -323,8 +343,10 @@ class SchemaAttachmentTest {
     void ignoresInstanceHintsWithFixedSchema(final boolean empty) throws Exception {
         final SchemaFactory factory = SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
         final Schema schema = empty ? factory.newSchema(new Source[0]) : factory.newSchema(AttackTestSupport.resourceUrl("included.xsd"));
-        // Later changes to the factory must leave the compiled schema's grammar pool fixed.
-        factory.setFeature(USE_GRAMMAR_POOL_ONLY, false);
+        // When supported, changing the factory after compilation must leave the schema's grammar pool fixed.
+        if (supportsAdditionalGrammars()) {
+            factory.setFeature(USE_GRAMMAR_POOL_ONLY, false);
+        }
         assertNotSame(schema, ParserSchema.forParser(schema, DocumentBuilderFactory.newInstance().getClass()));
         assertNotSame(schema, ParserSchema.forParser(schema, SAXParserFactory.newInstance().getClass()));
         final String instance = AttackTestSupport.resourceUrl("schema-location-instance.xml").toString();
@@ -356,6 +378,7 @@ class SchemaAttachmentTest {
         final SchemaFactory factory = SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
         final Schema schema;
         if (extensible) {
+            assumeTrue(supportsAdditionalGrammars(), "The schema factory cannot enable additional grammars");
             factory.setFeature(USE_GRAMMAR_POOL_ONLY, false);
             schema = factory.newSchema(new Source[0]);
             factory.setFeature(USE_GRAMMAR_POOL_ONLY, true);
