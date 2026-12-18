@@ -32,7 +32,7 @@ class SecureDocumentBuilderTest {
 
     @Test
     void createsDocument() throws Exception {
-        assertNotNull(new SecureDocumentBuilder(DocumentBuilderFactory.newInstance().newDocumentBuilder()).newDocument());
+        assertNotNull(new SecureDocumentBuilder(DocumentBuilderFactory.newInstance().newDocumentBuilder(), null).newDocument());
     }
 
     @Test
@@ -46,7 +46,7 @@ class SecureDocumentBuilderTest {
         if (AttackTestSupport.DOM_SUPPORTS_SCHEMA) {
             factory.setSchema(null);
         }
-        final SecureDocumentBuilder builder = new SecureDocumentBuilder(factory.newDocumentBuilder());
+        final SecureDocumentBuilder builder = new SecureDocumentBuilder(factory.newDocumentBuilder(), null);
         assertTrue(builder.isNamespaceAware());
         assertFalse(builder.isValidating());
         if (AttackTestSupport.DOM_SUPPORTS_XINCLUDE) {

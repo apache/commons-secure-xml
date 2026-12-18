@@ -62,6 +62,7 @@ class ShadingFootprintTest {
     // @formatter:off
     private static final Set<String> DOCUMENT_BUILDER_FACTORY = set(
             "FallbackIgnoreEntityResolver2",
+            "ParserSchema",
             "SecureDocumentBuilder",
             "SecureDocumentBuilderFactory",
             "SecureDocumentBuilderFactory$1",
@@ -74,6 +75,7 @@ class ShadingFootprintTest {
     // @formatter:off
     private static final Set<String> SAX_PARSER_FACTORY = set(
             "FallbackIgnoreEntityResolver2",
+            "ParserSchema",
             "SecureException",
             "SecureSAXParser",
             "SecureSAXParserFactory",
@@ -184,7 +186,7 @@ class ShadingFootprintTest {
     /**
      * Class count of the {@link #rootClosure()} DOM entry point, guarding that closure against drift.
      */
-    private static final int LIBRARY_CLASS_COUNT = 8;
+    private static final int LIBRARY_CLASS_COUNT = 9;
 
     /**
      * Entry points reported by the {@link #reportFootprint()} diagnostic, most focused first, ending with the whole library.

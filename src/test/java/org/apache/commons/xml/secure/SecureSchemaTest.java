@@ -30,7 +30,7 @@ class SecureSchemaTest {
 
     @Test
     void wrapsAllSchemaProducts() throws Exception {
-        final SecureSchema schema = new SecureSchema(SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI).newSchema(), false);
+        final SecureSchema schema = new SecureSchema(SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI).newSchema(), false, null);
         assertInstanceOf(SecureValidator.class, schema.newValidator());
         assertInstanceOf(SecureValidatorHandler.class, schema.newValidatorHandler());
     }

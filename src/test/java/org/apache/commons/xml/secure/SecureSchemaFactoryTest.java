@@ -24,6 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.SAXParserFactory;
 import javax.xml.transform.Source;
 import javax.xml.validation.Schema;
 import javax.xml.validation.SchemaFactory;
@@ -120,6 +122,19 @@ class SecureSchemaFactoryTest {
         assertTrue(factory.isSchemaLanguageSupported(XMLConstants.W3C_XML_SCHEMA_NS_URI));
         assertTrue(factory.getFeature(XMLConstants.FEATURE_SECURE_PROCESSING));
         assertThrows(SAXNotRecognizedException.class, () -> factory.getProperty("foo"));
+    }
+
+    /**
+     * Checks that an unrecognized schema provider retains the secured handler even if it happens to delegate compilation to Xerces.
+     *
+     * @throws Exception if schema compilation fails.
+     */
+    @Test
+    void keepsCustomProviderSchemaWrapped() throws Exception {
+        final SchemaFactory factory = SecureSchemaFactory.secure(new PropertySchemaFactory());
+        final Schema schema = factory.newSchema(AttackTestSupport.streamSource(AttackTestSupport.BENIGN_SCHEMA));
+        assertSame(schema, ParserSchema.forParser(schema, DocumentBuilderFactory.newInstance().getClass()));
+        assertSame(schema, ParserSchema.forParser(schema, SAXParserFactory.newInstance().getClass()));
     }
 
     @Test

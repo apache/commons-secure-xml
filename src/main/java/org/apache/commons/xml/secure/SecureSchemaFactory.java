@@ -51,6 +51,12 @@ import org.xml.sax.SAXNotSupportedException;
  * {@link javax.xml.validation.Schema}.
  * </p>
  * <p>
+ * When a secure DOM or SAX factory and a compiled schema use the same JDK or Apache Xerces implementation, the parser can use the schema's fixed
+ * grammar pool directly. This preserves DOM ID and type information, normalized attribute values and validation of unparsed entity names. Calling
+ * {@code getSchema()} on the factory or parser still returns the secure schema. Schemas that can load further grammars during parsing and schemas
+ * from other providers use the secured {@link javax.xml.validation.ValidatorHandler} path.
+ * </p>
+ * <p>
  * When validating a {@link javax.xml.transform.stream.StreamSource} into a {@link javax.xml.transform.stream.StreamResult}, supply a writer, an output
  * stream or a file URI. For other destinations, open the stream yourself. The validator leaves caller-supplied writers and output streams open, even if
  * validation fails. The parser may close the input reader or stream. When both system IDs identify files and no streams are supplied, the validator
@@ -73,8 +79,7 @@ public final class SecureSchemaFactory {
 
     /**
      * Capability-driven secure wrapper for any {@link SchemaFactory} on the classpath, the same recipe for every implementation. It is the entry point reached
-     * by {@link SecureSchemaFactory#newInstance(String)}; there is no per-implementation branching and no limit configuration on the factory itself beyond
-     * {@code FEATURE_SECURE_PROCESSING}.
+     * by {@link SecureSchemaFactory#newInstance(String)}. The factory uses the provider's own limits with {@code FEATURE_SECURE_PROCESSING} enabled.
      *
      * <p>
      * Three layers cooperate:
@@ -149,7 +154,8 @@ public final class SecureSchemaFactory {
 
         @Override
         public Schema newSchema() throws SAXException {
-            return new SecureSchema(delegate.newSchema(), overrideDefaultParser());
+            // Dynamic schemas can load schemas during parsing, so keep the secure wrapper in place.
+            return new SecureSchema(delegate.newSchema(), overrideDefaultParser(), null);
         }
 
         /**
@@ -160,7 +166,7 @@ public final class SecureSchemaFactory {
          */
         @Override
         public Schema newSchema(final Source[] schemas) throws SAXException {
-            return new SecureSchema(delegate.newSchema(secure(schemas)), overrideDefaultParser());
+            return new SecureSchema(delegate.newSchema(secure(schemas)), overrideDefaultParser(), delegate);
         }
 
         /**
@@ -288,8 +294,7 @@ public final class SecureSchemaFactory {
      * Secures a {@link SchemaFactory}.
      *
      * <p>
-     * Unlike the other factory types, there is no per-implementation branching: schema compilation and validation reach external resources only through the
-     * resolver hook, so wrapping the factory with a non-removable ignore-all resolver floor is enough on every implementation. The reader used to parse schema
+     * Schema compilation and validation use the same resolver floor on every implementation. The reader used to parse schema
      * and instance documents is secured separately, through {@link SecureSAXParserFactory#secure(javax.xml.transform.Source, boolean)}; the factory carries
      * {@code FEATURE_SECURE_PROCESSING} for the one limit that reader cannot supply, the loader's content-model expansion.
      * </p>

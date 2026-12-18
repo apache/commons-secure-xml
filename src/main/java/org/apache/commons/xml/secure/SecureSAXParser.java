@@ -47,18 +47,23 @@ import org.xml.sax.helpers.XMLReaderAdapter;
  */
 final class SecureSAXParser extends SAXParser {
 
+    /** Schema exposed by the factory when this parser was created, if the delegate holds the native schema. */
+    private final Schema attachedSchema;
+
     private final SAXParser delegate;
 
     private XMLReader secureXMLReader;
     private Parser secureParser;
 
     /**
-     * Constructs a new instance.
+     * Wraps the parser and retains the secure schema independently of later factory changes.
      *
-     * @param delegate The delegate to wrap; must not be {@code null}.
-     * @throws NullPointerException Thrown if {@code delegate} is {@code null}.
+     * @param delegate the parser to wrap.
+     * @param attachedSchema the caller's secure schema, or {@code null} to delegate {@link #getSchema()}.
+     * @throws NullPointerException if {@code delegate} is {@code null}.
      */
-    SecureSAXParser(final SAXParser delegate) {
+    SecureSAXParser(final SAXParser delegate, final Schema attachedSchema) {
+        this.attachedSchema = attachedSchema;
         this.delegate = Objects.requireNonNull(delegate, "delegate");
     }
 
@@ -80,7 +85,7 @@ final class SecureSAXParser extends SAXParser {
 
     @Override
     public Schema getSchema() {
-        return delegate.getSchema();
+        return attachedSchema != null ? attachedSchema : delegate.getSchema();
     }
 
     @Override
