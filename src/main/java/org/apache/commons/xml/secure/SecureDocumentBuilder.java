@@ -42,17 +42,22 @@ import org.xml.sax.SAXException;
  */
 final class SecureDocumentBuilder extends DocumentBuilder {
 
+    /** Schema exposed by the factory when this parser was created, if the delegate holds the native schema. */
+    private final Schema attachedSchema;
+
     private final DocumentBuilder delegate;
 
     private final FallbackIgnoreEntityResolver2 floor = new FallbackIgnoreEntityResolver2(null);
 
     /**
-     * Constructs a new instance.
+     * Wraps the builder and retains the secure schema independently of later factory changes.
      *
-     * @param delegate The delegate to wrap; must not be {@code null}.
-     * @throws NullPointerException Thrown if {@code delegate} is {@code null}.
+     * @param delegate the builder to wrap.
+     * @param attachedSchema the caller's secure schema, or {@code null} to delegate {@link #getSchema()}.
+     * @throws NullPointerException if {@code delegate} is {@code null}.
      */
-    SecureDocumentBuilder(final DocumentBuilder delegate) {
+    SecureDocumentBuilder(final DocumentBuilder delegate, final Schema attachedSchema) {
+        this.attachedSchema = attachedSchema;
         this.delegate = Objects.requireNonNull(delegate, "delegate");
         delegate.setEntityResolver(floor);
     }
@@ -64,7 +69,7 @@ final class SecureDocumentBuilder extends DocumentBuilder {
 
     @Override
     public Schema getSchema() {
-        return delegate.getSchema();
+        return attachedSchema != null ? attachedSchema : delegate.getSchema();
     }
 
     @Override

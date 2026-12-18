@@ -109,7 +109,7 @@ class SecureSAXParserTest {
 
     @Test
     void cachesSecureViewsAndKeepsThemSecuredAfterReset() throws Exception {
-        final SecureSAXParser parser = new SecureSAXParser(SAXParserFactory.newInstance().newSAXParser());
+        final SecureSAXParser parser = new SecureSAXParser(SAXParserFactory.newInstance().newSAXParser(), null);
         final XMLReader firstReader = parser.getXMLReader();
         final Parser firstParser = parser.getParser();
         assertSame(firstReader, parser.getXMLReader());
@@ -126,7 +126,7 @@ class SecureSAXParserTest {
 
     @Test
     void exposesSecureParserViewsAndState() throws Exception {
-        final SecureSAXParser parser = new SecureSAXParser(SAXParserFactory.newInstance().newSAXParser());
+        final SecureSAXParser parser = new SecureSAXParser(SAXParserFactory.newInstance().newSAXParser(), null);
         assertNotNull(parser.getXMLReader());
         assertNotNull(parser.getParser());
         parser.isNamespaceAware();
@@ -145,7 +145,7 @@ class SecureSAXParserTest {
     @Test
     void reusesAReaderThatAlreadyImplementsSax1Parser() throws Exception {
         final ParserSecureReader reader = new ParserSecureReader(SAXParserFactory.newInstance().newSAXParser().getXMLReader());
-        final SecureSAXParser parser = new SecureSAXParser(new ReaderSAXParser(reader));
+        final SecureSAXParser parser = new SecureSAXParser(new ReaderSAXParser(reader), null);
         assertSame(reader, parser.getParser());
     }
 }

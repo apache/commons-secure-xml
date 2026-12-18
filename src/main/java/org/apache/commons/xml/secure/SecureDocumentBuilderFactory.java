@@ -58,6 +58,9 @@ public final class SecureDocumentBuilderFactory {
 
         private final DocumentBuilderFactory delegate;
 
+        /** Original secure schema when the underlying factory holds its native representation. */
+        private Schema attachedSchema;
+
         /**
          * Constructs a new instance.
          *
@@ -80,7 +83,7 @@ public final class SecureDocumentBuilderFactory {
 
         @Override
         public Schema getSchema() {
-            return delegate.getSchema();
+            return attachedSchema != null ? attachedSchema : delegate.getSchema();
         }
 
         @Override
@@ -120,7 +123,7 @@ public final class SecureDocumentBuilderFactory {
 
         @Override
         public DocumentBuilder newDocumentBuilder() throws ParserConfigurationException {
-            return new SecureDocumentBuilder(delegate.newDocumentBuilder());
+            return new SecureDocumentBuilder(delegate.newDocumentBuilder(), attachedSchema);
         }
 
         @Override
@@ -160,7 +163,9 @@ public final class SecureDocumentBuilderFactory {
 
         @Override
         public void setSchema(final Schema schema) {
-            delegate.setSchema(schema);
+            final Schema selected = ParserSchema.forParser(schema, delegate.getClass());
+            delegate.setSchema(selected);
+            attachedSchema = selected == schema ? null : schema;
         }
 
         @Override
