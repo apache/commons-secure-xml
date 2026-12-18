@@ -408,6 +408,10 @@ SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
     <section id="resolvers">
       <h2>Resolvers</h2>
       <p>
+        Resolvers handle references in the content you process. JAXP can open a top-level URI directly, without consulting a resolver.
+        Check the URI against your application's access policy before passing it to JAXP, or supply an open stream or reader for an approved resource.
+      </p>
+      <p>
         A resolver here serves the opposite purpose from the one it serves on a stock JAXP factory. There, returning
         <code>null</code>
         hands the reference back to the parser, which fetches it; on a secured factory, returning
@@ -438,7 +442,7 @@ builder.setEntityResolver((publicId, systemId) -&gt; ALLOWED.contains(systemId) 
     </pre>
       </div>
       <p>
-        <strong>Every fetch on the schema path</strong> on
+        <strong>External references during schema compilation and validation</strong> on
         <code>SchemaFactory</code>
         ,
         <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/validation/Schema.html"><code>Schema</code></a>,
@@ -483,7 +487,7 @@ factory.setResourceResolver((type, namespaceURI, publicId, systemId, baseURI) -&
     </pre>
       </div>
       <p>
-        <strong>Every fetch on the transform path</strong> on
+        <strong>Resources referenced by stylesheets</strong> on
         <code>TransformerFactory</code>
         ,
         <code>Templates</code>

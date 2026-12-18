@@ -88,9 +88,15 @@
  * </p>
  * <h2>Caller-supplied URIs</h2>
  * <p>
- * A top-level URI passed directly by the caller is fetched as-is: {@code StreamSource(systemId)}, {@code DocumentBuilder.parse(String)}, or a {@code SAXSource}
- * built from a system ID all cause the JAXP implementation to open that URI without consulting the secure layer. Use a {@link javax.xml.transform.URIResolver}
- * or {@link org.xml.sax.EntityResolver} if you need to restrict the top-level fetch.
+ * JAXP can open a top-level URI directly when you call {@link javax.xml.parsers.DocumentBuilder#parse(String) DocumentBuilder.parse(String)} or supply a
+ * {@link javax.xml.transform.stream.StreamSource} or {@link javax.xml.transform.sax.SAXSource} with only a system ID. The library does not restrict this
+ * initial fetch. The {@link org.xml.sax.EntityResolver} contract excludes the top-level document. A {@link javax.xml.transform.URIResolver} handles XSLT
+ * references such as {@code xsl:include}, {@code xsl:import}, and {@code document()}.
+ * </p>
+ *
+ * <p>
+ * Check the URI against your application's access policy before passing it to JAXP. Alternatively, open an approved resource yourself and supply an
+ * {@link java.io.InputStream} or {@link java.io.Reader}. You can still set a system ID on the source as the base URI for relative references.
  * </p>
  * <h2>Thread safety</h2>
  * <p>
