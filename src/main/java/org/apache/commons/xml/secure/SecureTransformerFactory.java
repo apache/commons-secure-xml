@@ -18,7 +18,14 @@
 package org.apache.commons.xml.secure;
 
 import java.io.IOException;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import javax.xml.XMLConstants;
@@ -68,6 +75,11 @@ import org.xml.sax.XMLReader;
  * {@link TransformerFactory#getAssociatedStylesheet(Source, String, String, String) getAssociatedStylesheet} treats it as any other content-named reference:
  * install a {@link URIResolver} resolving that href to compile the stylesheet it points at. Without one, the returned {@link Source} carries empty content
  * rather than naming the URI, so compiling it cannot fetch a stylesheet the parsed document chose.
+ * </p>
+ * <p>
+ * A resolved stylesheet's system ID supplies the base URI for relative references. When several processing instructions match, Saxon combines the
+ * stylesheets using {@code xsl:import}. Give each resolved source a system ID and handle those import URIs in the resolver at compilation time. If any
+ * match lacks a system ID, including a reference resolved to empty, the combined stylesheet is returned as an empty source.
  * </p>
  * <p>
  * The {@link javax.xml.transform.sax.SAXTransformerFactory} extension methods ({@code newTransformerHandler(..)}, {@code newTemplatesHandler()},
@@ -200,24 +212,39 @@ public final class SecureTransformerFactory {
         }
 
         /**
-         * Routes the href an {@code xml-stylesheet} PI yielded through the floor, so a URI distilled from untrusted content is opted in by the caller's
-         * resolver or resolved to empty like any other content-named reference.
+         * Checks the result of an associated stylesheet scan.
          *
          * <p>
-         * XSLTC-lineage engines resolve the href during the scan, before they install the factory's {@link URIResolver}, and hand back a live
-         * {@link SAXSource} naming the absolutized URI; compiling it, the one documented use of this method, would then fetch it. Saxon already floors the href
-         * itself and returns an empty source, so flooring here is also what makes the engines agree.
+         * XSLTC installs the factory's {@link URIResolver} too late for the scan and returns a {@link SAXSource} naming the absolute URI. Compiling that
+         * source directly would fetch a stylesheet chosen by the document. Other providers consult the resolver during the scan. Its result can have a
+         * different system ID, which serves as the base URI for relative references in the stylesheet.
          * </p>
          *
          * @param associated The delegate's result; {@code null} when no PI matched.
          * @param base       The system ID of the scanned document, the base the href was resolved against.
+         * @param resolved   The sources returned by the resolver during this scan, compared by identity.
          * @return The caller resolver's source for an opted-in href, an empty source otherwise, or {@code null} when no PI matched.
          * @throws TransformerConfigurationException Thrown if the floor rejects the href, which it does when {@value SecureException#THROW_ON_UNRESOLVED} is
          * set.
          */
-        private Source floorAssociated(final Source associated, final String base) throws TransformerConfigurationException {
-            if (associated == null || associated.getSystemId() == null) {
-                // No PI matched, or the engine already floored the href to a source that names no URI.
+        private Source floorAssociated(final Source associated, final String base, final Set<Source> resolved) throws TransformerConfigurationException {
+            if (associated == null || resolved.contains(associated)) {
+                return associated;
+            }
+            if (!resolved.isEmpty() && SaxonProvider.isSaxon(delegate.getClass())) {
+                if (resolved.contains(SaxonProvider.unwrap(associated))) {
+                    // Preserve the fragment filter that Saxon added after resolution.
+                    return associated;
+                }
+                // Saxon combines multiple matches into an in-memory stylesheet based at the document URI. It generates an import for the literal
+                // URI "null" if a match was declined or lacks a system ID. Such a composite cannot be resolved safely.
+                final InputSource input = SAXSource.sourceToInputSource(associated);
+                if (input != null && input.getCharacterStream() != null) {
+                    return resolved.stream().anyMatch(source -> source.getSystemId() == null) ? emptySource.get()
+                            : SecureSAXParserFactory.secure(associated, overrideDefaultParser());
+                }
+            }
+            if (associated.getSystemId() == null) {
                 return associated;
             }
             try {
@@ -238,9 +265,33 @@ public final class SecureTransformerFactory {
                 throws TransformerConfigurationException {
             // Xalan's getAssociatedStylesheet drops a SAXSource's reader and self-provisions its own to scan for xml-stylesheet PIs (XALANJ-2849), and the
             // JDK's XSLTC did the same before 8u162; hand those a DOM so no parser but ours ever sees the document.
-            final Source secure = TransformerFactories.isXalan(delegate) || TransformerFactories.JAVA_8 ? secureSourceToDom(source)
+            final boolean xalan = TransformerFactories.isXalan(delegate);
+            final Source secure = xalan || TransformerFactories.JAVA_8 ? secureSourceToDom(source)
                     : SecureSAXParserFactory.secure(source, overrideDefaultParser());
-            return floorAssociated(delegate.getAssociatedStylesheet(secure, media, title, charset), secure.getSystemId());
+            // Xalan resolves candidates before filtering by media or title and retains the matches itself. Keep only weak references so discarded
+            // stylesheets and their readers can be collected during the scan. A system ID alone cannot identify the caller's in-memory stylesheet.
+            final List<WeakReference<Source>> candidates = new ArrayList<>();
+            final Map<Source, XMLReader> resolved = new IdentityHashMap<>();
+            final Consumer<Source> recorder = xalan ? stylesheet -> candidates.add(new WeakReference<>(stylesheet))
+                    : stylesheet -> resolved.putIfAbsent(stylesheet, stylesheet instanceof SAXSource ? ((SAXSource) stylesheet).getXMLReader() : null);
+            // A transformer created inside the caller's resolver can inherit the installed resolver. Keep the floor in place throughout the scan.
+            final Consumer<Source> previous = floor.setAssociatedSourceRecorder(recorder);
+            final Source associated;
+            try {
+                associated = delegate.getAssociatedStylesheet(secure, media, title, charset);
+            } finally {
+                floor.setAssociatedSourceRecorder(previous);
+                // Saxon replaces the reader on each SAXSource it selects. Restore the original reader even when a later lookup failed.
+                resolved.forEach((stylesheet, reader) -> {
+                    if (stylesheet instanceof SAXSource && ((SAXSource) stylesheet).getXMLReader() != reader) {
+                        ((SAXSource) stylesheet).setXMLReader(reader);
+                    }
+                });
+            }
+            if (xalan && candidates.stream().anyMatch(candidate -> candidate.get() == associated)) {
+                return associated;
+            }
+            return floorAssociated(associated, secure.getSystemId(), resolved.keySet());
         }
 
         @Override

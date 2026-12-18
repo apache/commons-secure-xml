@@ -20,10 +20,13 @@ package org.apache.commons.xml.secure;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import javax.xml.stream.XMLStreamException;
+import javax.xml.transform.TransformerConfigurationException;
 import javax.xml.transform.TransformerException;
+import javax.xml.transform.TransformerFactory;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.ls.LSException;
 import org.xml.sax.SAXException;
@@ -32,13 +35,25 @@ import org.xml.sax.SAXException;
  * Tests that the resolver floors reject unresolved references when the {@value SecureException#THROW_ON_UNRESOLVED} system property is set.
  *
  * <p>
- * The floors are exercised directly: with the property set and no caller delegate, each must throw its hook's exception instead of resolving to empty
- * content. The property is read at resolution time, so setting it around a single test cannot leak into the rest of the suite.
+ * With the property set, each floor must throw its hook's exception when the caller has no resolver or the resolver declines the reference.
+ * The property is read at resolution time, so setting it around a single test cannot leak into the rest of the suite.
  * </p>
  */
 class DenyUnresolvedTest {
 
     private static final String SYSTEM_ID = "http://invalid.example.invalid/external.dtd";
+
+    /**
+     * Checks that a declined stylesheet reference fails whether the provider consults the resolver during the scan or leaves the lookup to the wrapper.
+     */
+    @Test
+    @Tag("trax")
+    void associatedStylesheetRejectsUnresolvedHref() {
+        final TransformerFactory factory = SecureTransformerFactory.newInstance();
+        factory.setURIResolver((href, base) -> null);
+        assertThrows(TransformerConfigurationException.class,
+                () -> factory.getAssociatedStylesheet(AttackTestSupport.resourceSource("associated-stylesheet-plain.xml"), null, null, null));
+    }
 
     @AfterEach
     void clearThrowOnUnresolved() {
