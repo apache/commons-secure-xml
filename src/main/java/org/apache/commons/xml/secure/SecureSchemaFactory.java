@@ -57,20 +57,33 @@ import org.xml.sax.SAXNotSupportedException;
  * from other providers use the secured {@link javax.xml.validation.ValidatorHandler} path.
  * </p>
  * <p>
+ * This class is not itself a {@link SchemaFactory}, so it inherits none of the static JAXP factory methods. A caller therefore cannot obtain an unsecured
+ * factory through this class by calling a method such as {@code newDefaultInstance()}. The secure factories are instances of a nested, non-public wrapper
+ * class.
+ * </p>
+ *
+ * <h2>Validation Output</h2>
+ * <p>
  * When validating a {@link javax.xml.transform.stream.StreamSource} into a {@link javax.xml.transform.stream.StreamResult}, supply a writer, an output
  * stream or a file URI. For other destinations, open the stream yourself. The validator leaves caller-supplied writers and output streams open, even if
  * validation fails. The parser may close the input reader or stream. When both system IDs identify files and no streams are supplied, the validator
  * rejects attempts to write to the input file. Validation streams the augmented XML, so a failure can leave partial output.
  * </p>
  * <p>
+ * For XML 1.1, the validator writes restricted characters, NEL (U+0085) and LINE SEPARATOR (U+2028) as character references. This preserves both
+ * explicit and schema-defaulted attribute values when the output is parsed again. A literal restricted character would make the XML malformed,
+ * and a literal NEL or LINE SEPARATOR in an attribute would become a space. See <em>Validation Output</em> in the Javadoc overview for examples.
+ * </p>
+ * <p>
+ * Processing instructions treat character references as literal text. For example, {@code <?test &#x85;?>} retains the text {@code &#x85;}.
+ * If an internal entity introduces an actual NEL, LINE SEPARATOR or restricted character into an XML 1.1 processing instruction, writing a
+ * reference would change the instruction data. The validator therefore throws {@link SAXException} when writing the instruction to a
+ * {@code StreamResult}. Validation without output skips this check.
+ * </p>
+ * <p>
  * If a schema supplies a default {@code xs:QName} value such as {@code p:yes}, declare {@code p} in the input document as well. The validator's SAX
  * events can contain the default value without the namespace binding from the schema. On Android with Xalan, use a byte stream or a UTF-8 or UTF-16
  * writer. Other writer encodings require a JDK serializer.
- * </p>
- * <p>
- * This class is not itself a {@link SchemaFactory}, so it inherits none of the static JAXP factory methods. A caller therefore cannot obtain an unsecured
- * factory through this class by calling a method such as {@code newDefaultInstance()}. The secure factories are instances of a nested, non-public wrapper
- * class.
  * </p>
  *
  * @see org.apache.commons.xml.secure

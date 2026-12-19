@@ -32,6 +32,7 @@ limitations under the License.
           <li><a href="#wrappers-not-the-original-factories">Wrappers, not the Original Factories</a></li>
           <li><a href="#factory-methods">Factory Methods</a></li>
           <li><a href="#stylesheets-and-schemas">Stylesheets and Schemas</a></li>
+          <li><a href="#validation-output">Validation Output</a></li>
           <li><a href="#transformer-handlers-and-filters">Transformer Handlers and Filters</a></li>
           <li><a href="#caching-and-thread-safety">Caching and Thread Safety</a></li>
         </ul>
@@ -267,6 +268,7 @@ SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
       </code>
     </pre>
       </div>
+      <p>To write the validated document with schema defaults, see <a href="#validation-output">Validation Output</a>.</p>
     </section>
     <section id="wrappers-not-the-original-factories">
       <h2>Wrappers, not the Original Factories</h2>
@@ -341,6 +343,69 @@ SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
         <code>xsl:result-document</code>
         ): the securing governs reads only, so restrict output destinations yourself when running an untrusted stylesheet (see the
         <a href="../threat_model.html">Threat Model</a>).
+      </p>
+    </section>
+    <section id="validation-output">
+      <h2>Validation Output</h2>
+      <p>
+        Pass a <code>StreamSource</code> and a <code>StreamResult</code> to <code>Validator.validate(Source, Result)</code>
+        to write the document as it is validated.
+        The output includes attributes supplied by the schema. For example, if the schema declares a default value of
+        <code>validated</code> for the <code>status</code> attribute, the output for <code>&lt;root/&gt;</code> includes
+        <code>status="validated"</code>.
+      </p>
+      <div class="sourceCode" id="validation-output-example">
+        <pre class="sourceCode java">
+      <code class="sourceCode java">
+import javax.xml.XMLConstants;
+import javax.xml.transform.stream.StreamResult;
+import javax.xml.transform.stream.StreamSource;
+import org.apache.commons.xml.secure.SecureSchemaFactory;
+
+SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
+        .newSchema(new StreamSource(xsdStream))
+        .newValidator()
+        .validate(new StreamSource(inputStream), new StreamResult(outputStream));
+      </code>
+    </pre>
+      </div>
+      <p>
+        The validator receives character values, so it cannot simply copy character references from the input.
+        For XML 1.1, it writes references where a literal character would make the output invalid or change the value
+        when another parser reads it. This applies to both explicit and defaulted attributes.
+      </p>
+      <table>
+        <caption>Preserving XML 1.1 attribute values</caption>
+        <tr>
+          <th scope="col">Character</th>
+          <th scope="col">Result if written literally</th>
+          <th scope="col">Example character reference</th>
+        </tr>
+        <tr>
+          <td>U+0080 (restricted)</td>
+          <td>Invalid XML 1.1</td>
+          <td><code>&amp;#128;</code></td>
+        </tr>
+        <tr>
+          <td>U+0085 (NEL)</td>
+          <td>Space (U+0020)</td>
+          <td><code>&amp;#133;</code></td>
+        </tr>
+        <tr>
+          <td>U+2028 (LINE SEPARATOR)</td>
+          <td>Space (U+0020)</td>
+          <td><code>&amp;#8232;</code></td>
+        </tr>
+      </table>
+      <p>
+        XML 1.1 permits <a href="https://www.w3.org/TR/xml11/#charsets">restricted characters (§2.2)</a> only as character references.
+        For literal NEL and LINE SEPARATOR, <a href="https://www.w3.org/TR/xml11/#sec-line-ends">end-of-line handling (§2.11)</a>
+        converts each line break to a line feed. <a href="https://www.w3.org/TR/xml11/#AVNormalize">Attribute-value normalization (§3.3.3)</a>
+        then converts the line feed to a space.
+      </p>
+      <p>
+        See {@link org.apache.commons.xml.secure.SecureSchemaFactory} for output destinations, partial output on failure
+        and the limitations of character references in processing instructions.
       </p>
     </section>
     <section id="transformer-handlers-and-filters">

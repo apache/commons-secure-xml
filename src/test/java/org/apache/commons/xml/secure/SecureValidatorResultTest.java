@@ -77,6 +77,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.w3c.dom.Element;
 import org.xml.sax.InputSource;
@@ -658,11 +659,39 @@ class SecureValidatorResultTest {
     }
 
     /**
-     * Checks that XML 1.1 output preserves a restricted character and processing instructions.
+     * Checks XML 1.1 attribute values across byte streams and encoded writers. The sample covers the boundaries of the restricted
+     * character ranges, both additional line breaks, ordinary whitespace, a literal reference and a supplementary character.
+     * Reparsing the bytes also checks that the XML declaration matches the writer's encoding.
+     *
+     * @param charset the output writer's encoding, or {@code null} to write directly to a byte stream.
+     * @throws Exception Thrown if validation, writing or reparsing fails.
+     */
+    @ParameterizedTest
+    @NullSource
+    @MethodSource("writerEncodings")
+    void preservesXml11AttributeValues(final Charset charset) throws Exception {
+        assumeFalse(AttackTestSupport.IS_ANDROID, "Expat does not support XML 1.1");
+        final String xml = "<?xml version='1.1'?><root xmlns='urn:test' status='a&#x1;&#x8;&#xB;&#xC;&#xE;&#x1F;"
+                + "&#x7F;&#x84;&#x85;&#x86;&#x9F;&#x2028;&#x9;&#xA;&#xD;&amp;#x80;&#x1F33F;z'/>";
+        final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        if (charset == null) {
+            newValidator().validate(streamSource(xml), new StreamResult(bytes));
+        } else {
+            try (OutputStreamWriter writer = new OutputStreamWriter(bytes, charset)) {
+                newValidator().validate(streamSource(xml), new StreamResult(writer));
+            }
+        }
+        final Element root = parseRoot(new InputSource(new ByteArrayInputStream(bytes.toByteArray())));
+        assertEquals(parseRoot(inputSource(xml)).getAttribute("status"), root.getAttribute("status"));
+    }
+
+    /**
+     * Checks that XML 1.1 output preserves restricted characters, line breaks and processing instructions.
      *
      * <p>
      * Xerces may signal {@code startDocument} before it knows the XML version. The reference {@code &#x1;} requires XML 1.1, so reparsing exposes a
      * premature XML 1.0 declaration. An optional processing instruction exercises the case where serialization starts before the root element.
+     * In an attribute, a literal U+0080 is illegal and literal U+0085 and U+2028 are normalized to spaces on reparsing.
      * </p>
      *
      * @param prolog the processing instruction before the root, or an empty string to start with the root.
@@ -672,16 +701,36 @@ class SecureValidatorResultTest {
     @ValueSource(strings = {"", "<?test before?>"})
     void preservesXml11CharactersAndProcessingInstructions(final String prolog) throws Exception {
         assumeFalse(AttackTestSupport.IS_ANDROID, "Expat does not support XML 1.1");
-        final String xml = "<?xml version='1.1'?>" + prolog + "<root xmlns='urn:test'>&#x1;<?test inside?></root>";
+        final String xml = "<?xml version='1.1'?>" + prolog + "<root xmlns='urn:test' status='&#x80;&#x85;&#x2028;'>&#x1;<?test inside &#x85;?></root>";
         final StringWriter output = new StringWriter();
         newValidator().validate(streamSource(xml), new StreamResult(output));
         final Element root = parseRoot(new InputSource(new ByteArrayInputStream(output.toString().getBytes(StandardCharsets.UTF_8))));
         assertEquals("1.1", root.getOwnerDocument().getXmlVersion());
+        assertEquals("\u0080\u0085\u2028", root.getAttribute("status"));
         assertEquals("\u0001", root.getTextContent());
-        assertEquals("inside", root.getLastChild().getNodeValue());
+        assertEquals("inside &#x85;", root.getLastChild().getNodeValue());
         if (!prolog.isEmpty()) {
             assertEquals("before", root.getPreviousSibling().getNodeValue());
         }
+    }
+
+    /**
+     * Checks that XML 1.1 character references survive in an attribute supplied by the validator, even when the input has no attributes.
+     * Reading the file immediately also checks that the serializer flushed its UTF-8 output.
+     *
+     * @param directory the directory for the validation result.
+     * @throws Exception Thrown if compilation, validation or reparsing fails.
+     */
+    @Test
+    void preservesXml11DefaultAttributeInFile(@TempDir final Path directory) throws Exception {
+        assumeFalse(AttackTestSupport.IS_ANDROID, "Expat does not support XML 1.1");
+        final String schema = SCHEMA.replace("validated", "&#x80;&#x85;&#x2028;");
+        final Validator validator = SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI).newSchema(streamSource(schema)).newValidator();
+        final Path file = directory.resolve("xml11.xml");
+        validator.validate(streamSource("<?xml version='1.1'?><root xmlns='urn:test'>caf\u00e9</root>"), new StreamResult(file.toFile()));
+        final Element root = parseRoot(new InputSource(file.toUri().toString()));
+        assertEquals("\u0080\u0085\u2028", root.getAttribute("status"));
+        assertEquals("caf\u00e9", root.getTextContent());
     }
 
     /**
@@ -872,6 +921,24 @@ class SecureValidatorResultTest {
     void rejectsNullSource() throws Exception {
         final Validator validator = newValidator();
         assertThrows(NullPointerException.class, () -> validator.validate(null, new StreamResult(new StringWriter())));
+    }
+
+    /**
+     * An internal entity can introduce characters that cannot be written literally in an XML 1.1 processing instruction.
+     * A numeric reference in the instruction would change the data because parsers only expand it in the entity declaration.
+     *
+     * @param reference the character reference in the entity declaration.
+     * @throws Exception Thrown if the document fails validation without serialization.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"&#x80;", "&#x85;", "&#x2028;"})
+    void rejectsUnrepresentableXml11ProcessingInstruction(final String reference) throws Exception {
+        assumeFalse(AttackTestSupport.IS_ANDROID, "Expat does not support XML 1.1");
+        final String xml = "<?xml version='1.1'?><!DOCTYPE root [<!ENTITY instruction '<?test a" + reference + "b?>'>]>"
+                + "<root xmlns='urn:test'>&instruction;</root>";
+        final Validator validator = newValidator();
+        validator.validate(streamSource(xml));
+        assertThrows(SAXException.class, () -> validator.validate(streamSource(xml), new StreamResult(new StringWriter())));
     }
 
     /**

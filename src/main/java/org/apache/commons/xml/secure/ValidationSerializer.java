@@ -17,7 +17,9 @@
 
 package org.apache.commons.xml.secure;
 
+import java.io.IOException;
 import java.io.OutputStreamWriter;
+import java.io.Writer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.Enumeration;
@@ -41,10 +43,78 @@ import org.xml.sax.helpers.XMLFilterImpl;
 
 /**
  * Forwards augmented SAX events from a single validation to an XML serializer. The validator supplies the SAX events, so the serializer never parses
- * the original input. Xerces can supply a qualified default attribute with its namespace URI but no prefix. A default namespace applies only to elements,
- * so the serializer must reuse or declare a nonempty prefix for that attribute.
+ * the original input.
+ * <p>
+ * Xerces can supply a qualified default attribute with its namespace URI but no prefix. A default namespace applies only to elements, so the serializer
+ * must reuse or declare a nonempty prefix for that attribute.
+ * </p>
+ * <p>
+ * Explicit attributes and schema defaults reach the serializer as character values. For XML 1.1, {@link Xml11Writer} preserves characters that
+ * the serializer can emit literally but an XML parser cannot read back unchanged.
+ * </p>
  */
 final class ValidationSerializer extends XMLFilterImpl {
+
+    /**
+     * The JDK serializer can write literal XML 1.1 restricted characters, NEL and LINE SEPARATOR in attributes. Restricted characters require
+     * references. On reparsing, end-of-line handling converts the other two to line feeds, which attribute-value normalization turns into spaces.
+     * <p>
+     * Write references after serialization. Replacing NEL with {@code &#133;} in a SAX attribute would cause the serializer to escape the ampersand
+     * and write {@code &amp;#133;}. At the writer, we can replace only literal characters and leave existing references intact.
+     * </p>
+     */
+    private static final class Xml11Writer extends Writer {
+
+        /**
+         * Tests for characters that need special handling after XML 1.1 serialization (sections 2.2 and 2.11).
+         * The range from U+007F to U+009F includes NEL (U+0085) between two ranges of restricted characters.
+         *
+         * @param ch the serialized character.
+         * @return whether the character is an XML 1.1 restricted character, NEL or LINE SEPARATOR.
+         */
+        private static boolean needsReference(final char ch) {
+            if (ch < 0x20) {
+                return ch != 0 && ch != '\t' && ch != '\n' && ch != '\r';
+            }
+            return ch >= 0x7F && ch <= 0x9F || ch == 0x2028;
+        }
+
+        private final Writer out;
+
+        Xml11Writer(final StreamResult result) {
+            final Writer writer = result.getWriter();
+            out = writer != null ? writer : new OutputStreamWriter(result.getOutputStream(), StandardCharsets.UTF_8);
+        }
+
+        @Override
+        public void close() throws IOException {
+            // The caller or SecureValidator owns the destination.
+            flush();
+        }
+
+        @Override
+        public void flush() throws IOException {
+            out.flush();
+        }
+
+        @Override
+        public void write(final char[] chars, final int offset, final int length) throws IOException {
+            final int end = offset + length;
+            int start = offset;
+            for (int i = offset; i < end; i++) {
+                if (needsReference(chars[i])) {
+                    if (start < i) {
+                        out.write(chars, start, i - start);
+                    }
+                    out.write("&#" + (int) chars[i] + ";");
+                    start = i + 1;
+                }
+            }
+            if (start < end) {
+                out.write(chars, start, end - start);
+            }
+        }
+    }
 
     /**
      * Creates a serializer for the validator's augmented SAX events. The identity handler only receives events. All parsing stays on the secure reader.
@@ -82,7 +152,7 @@ final class ValidationSerializer extends XMLFilterImpl {
                     // A caller-supplied Writer controls the actual byte encoding.
                     transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes");
                 }
-            } else if (encoding != null) {
+            } else if (encoding != null || xml11 && result.getWriter() == null) {
                 transformer.setOutputProperty(OutputKeys.ENCODING, charset.name());
             }
             return handler;
@@ -96,6 +166,7 @@ final class ValidationSerializer extends XMLFilterImpl {
     private final NamespaceSupport namespaces = new NamespaceSupport();
     private boolean pending;
     private final StreamResult result;
+    private Xml11Writer xml11Writer;
 
     ValidationSerializer(final TransformerFactory factory, final StreamResult result) {
         this.factory = factory;
@@ -113,13 +184,32 @@ final class ValidationSerializer extends XMLFilterImpl {
     private void beginOutput() throws SAXException {
         if (getContentHandler() == null) {
             final boolean xml11 = locator instanceof Locator2 && "1.1".equals(((Locator2) locator).getXMLVersion());
+            // Read the encoding for the XML declaration before Xml11Writer hides the caller's OutputStreamWriter.getEncoding().
             final TransformerHandler serializer = newSerializer(factory, result, xml11);
-            serializer.setResult(result);
+            if (xml11) {
+                xml11Writer = new Xml11Writer(result);
+                serializer.setResult(new StreamResult(xml11Writer));
+            } else {
+                serializer.setResult(result);
+            }
             setContentHandler(serializer);
             if (locator != null) {
                 super.setDocumentLocator(locator);
             }
             super.startDocument();
+        }
+    }
+
+    @Override
+    public void endDocument() throws SAXException {
+        super.endDocument();
+        // A handler may leave its writer unflushed. Flushing the underlying byte stream cannot drain the UTF-8 encoder we created for a stream or file.
+        if (xml11Writer != null && result.getWriter() == null) {
+            try {
+                xml11Writer.flush();
+            } catch (final IOException e) {
+                throw new SAXException(e);
+            }
         }
     }
 
@@ -154,6 +244,15 @@ final class ValidationSerializer extends XMLFilterImpl {
     @Override
     public void processingInstruction(final String target, final String data) throws SAXException {
         beginOutput();
+        // An internal entity can introduce an actual NEL, LINE SEPARATOR or restricted character here. Reject it before Xml11Writer
+        // turns it into a reference, which a parser would read as literal text inside a processing instruction.
+        if (xml11Writer != null && data != null) {
+            for (int i = 0; i < data.length(); i++) {
+                if (Xml11Writer.needsReference(data.charAt(i))) {
+                    throw new SAXException("Cannot preserve character 0x" + Integer.toHexString(data.charAt(i)) + " in an XML 1.1 processing instruction");
+                }
+            }
+        }
         super.processingInstruction(target, data);
     }
 
