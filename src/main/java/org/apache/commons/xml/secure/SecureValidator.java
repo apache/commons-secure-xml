@@ -199,7 +199,9 @@ final class SecureValidator extends Validator {
      * <p>
      * JAXP requires a non-null result to match the source type. Once the stream becomes a SAX source, the delegate would reject the caller's
      * {@link StreamResult}. We therefore give the delegate a matching {@link SAXResult}. {@link ValidationSerializer} writes the delegate's SAX events
-     * to the caller's destination, preserving schema-supplied defaults without parsing the input again.
+     * to the caller's destination, preserving schema-supplied defaults without parsing the input again. The events contain attribute values with
+     * character references already expanded. For XML 1.1, the serializer restores references where writing a literal character would produce
+     * malformed XML or change the value on reparsing.
      * </p>
      *
      * @throws FactoryConfigurationError            Thrown from a factory in case of a {@link java.util.ServiceConfigurationError service configuration error}

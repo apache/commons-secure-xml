@@ -180,7 +180,8 @@ class ShadingFootprintTest {
             "SecureValidatorHandler",
             "SecureXMLReader",
             "TransformerFactories",
-            "ValidationSerializer");
+            "ValidationSerializer",
+            "ValidationSerializer$Xml11Writer");
     // @formatter:on
 
     /**

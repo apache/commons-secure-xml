@@ -25,9 +25,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.StringWriter;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
@@ -61,6 +64,8 @@ import org.xml.sax.SAXException;
 import org.xml.sax.SAXNotRecognizedException;
 import org.xml.sax.SAXNotSupportedException;
 import org.xml.sax.XMLFilter;
+import org.xml.sax.ext.DefaultHandler2;
+import org.xml.sax.ext.Locator2Impl;
 import org.xml.sax.helpers.AttributesImpl;
 import org.xml.sax.helpers.DefaultHandler;
 
@@ -68,14 +73,16 @@ import org.xml.sax.helpers.DefaultHandler;
 class SecureValidatorTest {
 
     /**
-     * Requires secure processing before simulating a failure to create an identity transformer handler.
+     * Requires secure processing before returning the supplied identity handler or reporting a configuration failure.
      */
-    private static final class FailingHandlerFactory extends SAXTransformerFactory {
+    private static final class TestHandlerFactory extends SAXTransformerFactory {
 
         /**
          * The exact exception the serializer must preserve.
          */
         private final TransformerConfigurationException failure = new TransformerConfigurationException("handler");
+
+        private TransformerHandler handler;
 
         /**
          * Tracks whether the serializer enabled secure processing before requesting the handler.
@@ -130,7 +137,10 @@ class SecureValidatorTest {
         @Override
         public TransformerHandler newTransformerHandler() throws TransformerConfigurationException {
             assertTrue(secureProcessing, "Secure processing must be enabled before creating the transformer handler");
-            throw failure;
+            if (handler == null) {
+                throw failure;
+            }
+            return handler;
         }
 
         @Override
@@ -301,6 +311,89 @@ class SecureValidatorTest {
         }
     }
 
+    /**
+     * A serializer that writes the final element but leaves flushing the supplied writer to its owner.
+     */
+    private static final class UnflushedHandler extends DefaultHandler2 implements TransformerHandler {
+
+        private final Transformer transformer;
+        private Writer writer;
+
+        UnflushedHandler() throws TransformerConfigurationException {
+            transformer = TransformerFactory.newInstance().newTransformer();
+        }
+
+        @Override
+        public void endDocument() throws SAXException {
+            try {
+                writer.write("<root/>");
+            } catch (final IOException e) {
+                throw new SAXException(e);
+            }
+        }
+
+        @Override
+        public String getSystemId() {
+            return fail("Unexpected call to getSystemId()");
+        }
+
+        @Override
+        public Transformer getTransformer() {
+            return transformer;
+        }
+
+        @Override
+        public void setResult(final Result result) {
+            writer = ((StreamResult) result).getWriter();
+        }
+
+        @Override
+        public void setSystemId(final String systemId) {
+            fail("Unexpected call to setSystemId(String)");
+        }
+    }
+
+    /**
+     * Checks that the XML 1.1 serializer flushes its own UTF-8 encoder when the handler leaves the writer unflushed.
+     * The caller has only the byte stream and cannot flush bytes buffered in the encoder.
+     *
+     * @param failOnFlush whether the destination throws an exception when flushed.
+     * @throws Exception Thrown if the serializer cannot process the SAX events.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void flushesXml11ByteOutput(final boolean failOnFlush) throws Exception {
+        final TestHandlerFactory factory = new TestHandlerFactory();
+        factory.handler = new UnflushedHandler();
+        final IOException failure = new IOException("flush");
+        final ByteArrayOutputStream output = new ByteArrayOutputStream() {
+            @Override
+            public void close() {
+                fail("Serializer closed the caller's byte stream");
+            }
+
+            @Override
+            public void flush() throws IOException {
+                if (failOnFlush) {
+                    throw failure;
+                }
+            }
+        };
+        final ValidationSerializer serializer = new ValidationSerializer(factory, new StreamResult(output));
+        final Locator2Impl locator = new Locator2Impl();
+        locator.setXMLVersion("1.1");
+        serializer.setDocumentLocator(locator);
+        serializer.startDocument();
+        serializer.startElement("", "root", "root", new AttributesImpl());
+        serializer.endElement("", "root", "root");
+        if (failOnFlush) {
+            assertSame(failure, assertThrows(SAXException.class, serializer::endDocument).getException());
+        } else {
+            serializer.endDocument();
+            assertEquals("<root/>", new String(output.toByteArray(), StandardCharsets.UTF_8));
+        }
+    }
+
     @Test
     void getsPropertiesFromTheDelegate() throws Exception {
         assertEquals("value", new SecureValidator(new PropertyValidator(), false).getProperty("property"));
@@ -363,7 +456,7 @@ class SecureValidatorTest {
      */
     @Test
     void retainsSerializerConfigurationFailure() {
-        final FailingHandlerFactory factory = new FailingHandlerFactory();
+        final TestHandlerFactory factory = new TestHandlerFactory();
         final ValidationSerializer serializer = new ValidationSerializer(factory, new StreamResult(new StringWriter()));
         final SAXException failure = assertThrows(SAXException.class, () -> serializer.startElement("", "root", "root", new AttributesImpl()));
         assertSame(factory.failure, failure.getException());
