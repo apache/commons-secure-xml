@@ -30,8 +30,14 @@ import org.xml.sax.InputSource;
 /**
  * {@link XPathExpression} wrapper that applies the same {@link InputSource} rewrite as {@link SecureXPath} to the compiled evaluation entry points.
  * <p>
- * Both {@code evaluate} and {@code evaluateExpression} build the document through a secure, namespace-aware parser. As in {@link SecureXPath}, the
- * generic methods override the Java 9 defaults at run time and preserve the provider's result conversions. They omit {@code @Override} to compile on Java 8.
+ * Both {@code evaluate} and {@code evaluateExpression} build the document through a secure, namespace-aware parser. The compiled delegate receives the
+ * parsed document, so {@link #evaluate(InputSource, QName)} uses {@link SecureXPath#checkArguments(InputSource, QName)} to reject an invalid return type
+ * before the parser reads the source.
+ * </p>
+ *
+ * <p>
+ * As in {@link SecureXPath}, the generic methods override the Java 9 defaults at run time and preserve the provider's result conversions. They omit
+ * {@code @Override} to compile on Java 8.
  * </p>
  */
 final class SecureXPathExpression implements XPathExpression {
@@ -81,6 +87,7 @@ final class SecureXPathExpression implements XPathExpression {
      */
     @Override
     public Object evaluate(final InputSource source, final QName returnType) throws XPathExpressionException {
+        SecureXPath.checkArguments(source, returnType);
         return delegate.evaluate(SecureXPath.parse(source, overrideDefaultParser), returnType);
     }
 
