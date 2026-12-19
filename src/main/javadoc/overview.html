@@ -521,26 +521,26 @@ builder.setEntityResolver((publicId, systemId) -&gt; ALLOWED.contains(systemId) 
         <code>getExternalSubset</code> means there is no extra DTD subset to add.
       </p>
       <p>
-        <strong>External references during schema compilation and validation</strong> on
-        <code>SchemaFactory</code>
-        ,
-        <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/validation/Schema.html"><code>Schema</code></a>,
-        <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/validation/Validator.html"><code>Validator</code></a> and
-        <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/validation/ValidatorHandler.html"><code>ValidatorHandler</code></a>, via
-        <code>LSResourceResolver</code>
-        . This one resolver answers for the schema documents a schema pulls in (
-        <code>xs:include</code>
-        ,
-        <code>xs:import</code>
-        , and
-        <code>xsi:schemaLocation</code>
-        hints) and for the DTD and the external entities of the instance document being validated. The
-        <code>type</code>
-        argument tells them apart, as DOM Level 3 Load and Save prescribes:
+        <strong>External references during schema compilation and validation.</strong>
+        Install an <code>LSResourceResolver</code> on <code>SchemaFactory</code> to supply schemas referenced by
+        <code>xs:include</code>, <code>xs:import</code> or <code>xs:redefine</code>. When the library creates the reader for a
+        <code>StreamSource</code> or a <code>SAXSource</code> without a reader, it also consults that resolver for the schema document's
+        DTD and external entities. A reader you supply keeps its own entity resolver.
+      </p>
+      <p>
+        Configure a resolver separately on the
+        <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/validation/Validator.html"><code>Validator</code></a> or
+        <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/validation/ValidatorHandler.html"><code>ValidatorHandler</code></a>
+        for resources requested during validation, including <code>xsi:schemaLocation</code> hints. The <code>type</code> argument is
         <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/XMLConstants.html#W3C_XML_SCHEMA_NS_URI"><code>XMLConstants.W3C_XML_SCHEMA_NS_URI</code></a>
-        for a schema document,
+        for a schema document and
         <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/XMLConstants.html#XML_DTD_NS_URI"><code>XMLConstants.XML_DTD_NS_URI</code></a>
-        for a DTD or an entity. A schema references its neighbors using relative URIs, so resolve the system identifier against the base URI before matching it.
+        for a DTD or an entity. Resolve relative system identifiers against the base URI before matching them.
+        If the resolver maps a DTD to a new location, set the returned <code>LSInput</code>'s system ID to the mapped URI so the reader
+        can resolve references inside the DTD. For a relative system ID, supply an absolute base URI on the <code>LSInput</code>.
+        The library resolves a missing, empty or relative base URI against the working directory.
+        If the reader cannot determine an absolute URI for a redirect, it uses any content supplied by the resolver and otherwise
+        treats the request as unresolved.
       </p>
       <div class="sourceCode" id="cb8">
         <pre class="sourceCode java">

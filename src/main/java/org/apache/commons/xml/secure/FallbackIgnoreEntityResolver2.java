@@ -24,6 +24,7 @@ import java.net.URISyntaxException;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 import org.xml.sax.EntityResolver;
 import org.xml.sax.InputSource;
@@ -63,6 +64,20 @@ final class FallbackIgnoreEntityResolver2 extends DefaultHandler2 {
      * @return The absolute system identifier, or {@code systemId} unchanged if resolution is impossible.
      */
     private static String absolutize(final String baseURI, final String systemId) {
+        final String absolute = absoluteSystemId(baseURI, systemId, null);
+        return absolute != null ? absolute : systemId;
+    }
+
+    /**
+     * Resolves a system identifier without opening the resource. A resolver redirect needs a definite location because a SAX reader
+     * could otherwise resolve a relative identifier against the original document.
+     *
+     * @param baseURI The supplied base URI, or {@code null}.
+     * @param systemId The system identifier.
+     * @param defaultBase Supplies an absolute hierarchical URI only if the supplied base is missing or relative, or {@code null} for no default.
+     * @return The absolute system identifier, or {@code null} if resolution is impossible.
+     */
+    static String absoluteSystemId(final String baseURI, final String systemId, final Supplier<URI> defaultBase) {
         if (systemId == null) {
             return null;
         }
@@ -72,29 +87,30 @@ final class FallbackIgnoreEntityResolver2 extends DefaultHandler2 {
             if (system.isAbsolute()) {
                 return system.toString();
             }
-            if (baseURI == null) {
-                return systemId;
-            }
-            final URI base = new URI(baseURI.replace(" ", "%20"));
-            if (!base.isAbsolute()) {
-                return systemId;
+            URI base = baseURI == null ? null : new URI(baseURI.replace(" ", "%20"));
+            if (base == null || !base.isAbsolute()) {
+                if (defaultBase == null) {
+                    return null;
+                }
+                final URI directory = defaultBase.get();
+                base = base == null ? directory : new URI(resolveHierarchical(directory, base));
             }
             if (!base.isOpaque()) {
                 return resolveHierarchical(base, system);
             }
             if (!"jar".equalsIgnoreCase(base.getScheme())) {
-                return systemId;
+                return null;
             }
             // URI.resolve cannot resolve against an opaque jar: URI. Only the entry path after '!' is hierarchical.
             final String jar = base.getRawSchemeSpecificPart();
             // JarURLConnection splits at the first "!/". Further occurrences can belong to the entry name or query.
             final int separator = jar.indexOf("!/");
             if (separator < 0 || !new URI(jar.substring(0, separator)).isAbsolute()) {
-                return systemId;
+                return null;
             }
             return base.getScheme() + ":" + jar.substring(0, separator + 1) + resolvePath(jar.substring(separator + 1), system.toString());
         } catch (final URISyntaxException e) {
-            return systemId;
+            return null;
         }
     }
 

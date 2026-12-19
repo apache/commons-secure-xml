@@ -190,6 +190,25 @@ class FallbackIgnoreEntityResolver2Test {
     }
 
     /**
+     * Checks that an absolute system identifier or base URI suffices for a redirect. A schema resolver may supply an in-memory DTD
+     * with an absolute location even when the application cannot read its working directory.
+     *
+     * @param baseURI the base URI supplied by the resolver.
+     * @param systemId the system identifier supplied by the resolver.
+     * @param expected the resolved identifier.
+     */
+    @ParameterizedTest
+    @Tag("sax")
+    @CsvSource({
+        ", https://example.test/names.dtd, https://example.test/names.dtd",
+        "https://example.test/dtd/, names.dtd, https://example.test/dtd/names.dtd",
+        "jar:file:/lib/a.jar!/dtd/, names.dtd, jar:file:/lib/a.jar!/dtd/names.dtd"
+    })
+    void avoidsUnnecessaryDefaultBaseLookup(final String baseURI, final String systemId, final String expected) {
+        assertEquals(expected, FallbackIgnoreEntityResolver2.absoluteSystemId(baseURI, systemId, () -> fail("Unexpected working directory lookup")));
+    }
+
+    /**
      * Checks that a DOM builder honors the factory's {@code use-entity-resolver2} setting even when the caller implements both callbacks.
      *
      * @param enabled whether the parser should use the four-argument callback.
