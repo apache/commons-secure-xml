@@ -282,9 +282,9 @@ SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
           of the same name) to switch to parsers instantiated through 
           <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html"><code>ServiceLoader</code></a>.
         </li>
-        <li>Saxon selects its parsers through its own configuration.</li>
+        <li>Saxon selects parsers for stylesheets and source documents through its own configuration.</li>
       </ul>
-      <p>Whichever parser is selected, it is secured.</p>
+      <p>The library secures these internal parsers. For readers you supply, see <a href="#stylesheets-and-schemas">Stylesheets and Schemas</a>.</p>
       <p>
         On validators that support <code>jdk.xml.overrideDefaultParser</code>, you can change the setting with
         <code>Validator.setFeature</code> between validations. Each validation uses the current setting to select the reader for a
@@ -336,19 +336,26 @@ SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
     <section id="stylesheets-and-schemas">
       <h2>Stylesheets and Schemas</h2>
       <p>
-        The securing applies to documents parsed through the returned factory. Stylesheets given to
-        <code>TransformerFactory.newTransformer(Source)</code>
-        and schemas given to
-        <code>SchemaFactory.newSchema(Source)</code>
-        are read by a parser the implementation picks internally, and that parser may not be secured (Saxon’s TrAX is one such case, see Building below). Treat
-        stylesheets and schemas as trusted input, or pre-parse them through a secured
-        <code>org.apache.commons.xml.secure</code>
-        parser and pass the result as a <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/transform/dom/DOMSource.html"><code>DOMSource</code></a>
-        or <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/transform/sax/SAXSource.html"><code>SAXSource</code></a>. A stylesheet
-        also chooses where the transform writes (
-        <code>xsl:result-document</code>
-        ): the securing governs reads only, so restrict output destinations yourself when running an untrusted stylesheet (see the
-        <a href="../threat_model.html">Threat Model</a>).
+        You can pass a {@link javax.xml.transform.stream.StreamSource} directly to a secure factory when compiling a stylesheet with
+        <code>TransformerFactory.newTransformer(Source)</code> or <code>newTemplates(Source)</code>, or a schema with
+        <code>SchemaFactory.newSchema(Source)</code>. The same rules apply to each source in <code>newSchema(Source[])</code>.
+      </p>
+      <ul>
+        <li>For a <code>StreamSource</code>, the library gives the compiler a {@link javax.xml.transform.sax.SAXSource} with a secure, namespace-aware
+          {@link org.xml.sax.XMLReader}. It does the same for a <code>SAXSource</code> with an <code>InputSource</code> but no reader.</li>
+        <li>If your <code>SAXSource</code> already has an <code>XMLReader</code>, the library passes it through unchanged. You are responsible for
+          securing that reader. You can create one with
+          {@link org.apache.commons.xml.secure.SecureSAXParserFactory#newNSXMLReader() SecureSAXParserFactory.newNSXMLReader()}.</li>
+        <li>For a {@link javax.xml.transform.dom.DOMSource} or {@link javax.xml.transform.stax.StAXSource}, you are responsible for securing the parser
+          that builds the DOM tree or supplies the StAX events.</li>
+      </ul>
+      <p>
+        If you supply only a system ID, JAXP can open that URI directly. Check it against your application's access policy.
+        See <a href="#resolvers">Resolvers</a> for how to allow specific imports and includes.
+      </p>
+      <p>
+        A stylesheet can choose where to write output with <code>xsl:result-document</code>. Restrict output destinations yourself when running
+        an untrusted stylesheet. See the <a href="../threat_model.html">Threat Model</a>.
       </p>
     </section>
     <section id="validation-output">
