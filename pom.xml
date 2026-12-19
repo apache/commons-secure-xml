@@ -49,6 +49,7 @@ limitations under the License.
     <commons.packageId>secure-xml</commons.packageId>
     <commons.module.name>org.apache.commons.xml.secure</commons.module.name>
     <commons.jira.id>COMMONSXML</commons.jira.id>
+    <commons.jira.pid>12326020</commons.jira.pid>
     <commons.scmPubUrl>https://svn.apache.org/repos/infra/websites/production/commons/content/proper/commons-secure-xml</commons.scmPubUrl>
     <!-- OSGi bundle metadata: override commons-parent's org.apache.commons.* defaults. -->
     <commons.osgi.symbolicName>org.apache.commons.xml.secure</commons.osgi.symbolicName>
