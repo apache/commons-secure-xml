@@ -37,6 +37,8 @@ import javax.xml.xpath.XPathVariableResolver;
  * The guarantees also cover {@link org.xml.sax.InputSource} arguments to {@code evaluate} and, since Java 9, {@code evaluateExpression} on both
  * {@link XPath} and {@link javax.xml.xpath.XPathExpression}. For the JDK and Apache Xalan, the wrapper builds the document with a secure, namespace-aware
  * {@link javax.xml.parsers.DocumentBuilder} before the provider evaluates the expression and converts the result to the requested type.
+ * Before reading the source for {@code evaluate}, the wrapper checks that the expression is non-null and that any explicit return type matches one of
+ * the five names defined by {@link javax.xml.xpath.XPathConstants}. If either check fails, the wrapper leaves the caller's stream open and unread.
  * </p>
  * <p>
  * This class is not itself an {@link XPathFactory}, so it inherits none of the static JAXP factory methods. A caller therefore cannot obtain an unsecured

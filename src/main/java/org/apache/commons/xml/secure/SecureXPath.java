@@ -19,6 +19,8 @@ package org.apache.commons.xml.secure;
 
 import java.io.IOException;
 import java.lang.invoke.MethodHandle;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 
 import javax.xml.XMLConstants;
@@ -27,6 +29,7 @@ import javax.xml.namespace.QName;
 import javax.xml.parsers.FactoryConfigurationError;
 import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.xpath.XPath;
+import javax.xml.xpath.XPathConstants;
 import javax.xml.xpath.XPathExpression;
 import javax.xml.xpath.XPathExpressionException;
 import javax.xml.xpath.XPathFunctionResolver;
@@ -37,22 +40,28 @@ import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
 
 /**
- * {@link XPath} wrapper that performs the document build behind every {@link InputSource}-taking evaluation with a secure, namespace-aware
- * {@link javax.xml.parsers.DocumentBuilder} and evaluates the delegate against the parsed {@link Document}, so the engine's own parser never runs.
+ * {@link XPath} wrapper that parses each {@link InputSource} with a secure, namespace-aware {@link javax.xml.parsers.DocumentBuilder} and passes the
+ * resulting {@link Document} to the delegate.
  *
  * <p>
- * The JAXP contract for {@link XPath#evaluate(String, InputSource, QName)} is "build a document from the source, then evaluate against it", and both the
- * stock JDK and Apache Xalan provision an internal parser for that build which {@link javax.xml.XMLConstants#FEATURE_SECURE_PROCESSING} on the
- * {@link javax.xml.xpath.XPathFactory} does not reach. Parsing here puts the build on the library's resolver floor: an external reference inside the document
- * resolves to empty content, so it is neither fetched nor leaked, and the evaluation proceeds on whatever the parse produced. {@link #compile(String)} wraps
- * the compiled expression in a {@link SecureXPathExpression} on the same terms.
+ * The JDK and Apache Xalan use an internal parser for {@link XPath#evaluate(String, InputSource, QName)} that the
+ * {@link XMLConstants#FEATURE_SECURE_PROCESSING} setting on the {@link javax.xml.xpath.XPathFactory} does not control. Passing the source directly to
+ * the delegate would bypass the library's secure parser, which resolves external references to empty content. The {@link SecureXPathExpression} returned
+ * by {@link #compile(String)} also calls {@link #parse(InputSource, boolean)}, which creates a new document builder for each parse.
  * </p>
  *
  * <p>
- * The Java 9 {@code evaluateExpression} defaults map the requested class to a {@link QName} and cast the result of {@code evaluate}. For example, requesting
- * an {@link Integer} leads to a cast of a {@link Double} to {@link Integer}. Overriding the generic methods preserves the provider's typed conversions.
- * The overloads without a result class call these methods with {@code XPathEvaluationResult.class}. To compile against Java 8, the overrides omit
- * {@code @Override} and call the provider through a method handle.
+ * Java evaluates {@code parse(...)} before invoking {@code delegate.evaluate(...)}. By the time the delegate receives the {@link Document}, the parser
+ * has already read and may have closed the caller's stream. Both wrappers therefore check for null arguments and unsupported {@link QName} return types
+ * before parsing. Otherwise, a parse failure could mask the required {@link NullPointerException} or {@link IllegalArgumentException} with an
+ * {@link XPathExpressionException}. The provider still checks XPath syntax, evaluates the expression and converts the result.
+ * </p>
+ *
+ * <p>
+ * Both wrappers also check for null arguments before parsing in the Java 9 {@code evaluateExpression} overloads. The interface defaults map the requested
+ * class to a {@link QName} and cast the result of {@code evaluate}. For example, requesting an {@link Integer} leads to a cast of a {@link Double} to
+ * {@link Integer}. Overriding the generic methods preserves the provider's typed conversions. The overloads without a result class call these methods
+ * with {@code XPathEvaluationResult.class}. To compile against Java 8, the overrides omit {@code @Override} and call the provider through a method handle.
  * </p>
  */
 final class SecureXPath implements XPath {
@@ -62,6 +71,28 @@ final class SecureXPath implements XPath {
      */
     private static final MethodHandle MH_evaluateExpression =
             MethodHandleFactory.findVirtual(XPath.class, "evaluateExpression", Object.class, String.class, Object.class, Class.class);
+
+    /**
+     * The return types defined by JAXP for the {@code evaluate} overloads that take a {@link QName}.
+     */
+    private static final List<QName> RETURN_TYPES =
+            Arrays.asList(XPathConstants.BOOLEAN, XPathConstants.NODE, XPathConstants.NODESET, XPathConstants.NUMBER, XPathConstants.STRING);
+
+    /**
+     * Checks the arguments common to direct and compiled evaluations before parsing can consume the source or mask an argument error.
+     *
+     * @param source The document to evaluate against.
+     * @param returnType The requested return type.
+     * @throws NullPointerException if either argument is null.
+     * @throws IllegalArgumentException if the return type is unsupported.
+     */
+    static void checkArguments(final InputSource source, final QName returnType) {
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(returnType, "returnType");
+        if (!RETURN_TYPES.contains(returnType)) {
+            throw new IllegalArgumentException("Unsupported XPath return type " + returnType);
+        }
+    }
 
     /**
      * Invokes a typed evaluation on an XPath or a compiled expression. XPath providers can reject an unsupported result type with an
@@ -140,6 +171,7 @@ final class SecureXPath implements XPath {
      */
     @Override
     public String evaluate(final String expression, final InputSource source) throws XPathExpressionException {
+        Objects.requireNonNull(expression, "expression");
         return delegate.evaluate(expression, parse(source, overrideDefaultParser));
     }
 
@@ -151,6 +183,8 @@ final class SecureXPath implements XPath {
      */
     @Override
     public Object evaluate(final String expression, final InputSource source, final QName returnType) throws XPathExpressionException {
+        Objects.requireNonNull(expression, "expression");
+        checkArguments(source, returnType);
         return delegate.evaluate(expression, parse(source, overrideDefaultParser), returnType);
     }
 
