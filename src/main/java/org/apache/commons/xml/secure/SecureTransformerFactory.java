@@ -71,6 +71,11 @@ import org.xml.sax.XMLReader;
  * {@code Transformer.transform(Source, Result)} time.
  * </p>
  * <p>
+ * At transformation time, a {@link StreamSource} with no byte stream, reader, system ID or public ID represents an empty document.
+ * A stylesheet can still produce output from a template matching {@code /}. The transformer passes supplied streams and readers to the secure
+ * parser without probing their contents for emptiness.
+ * </p>
+ * <p>
  * The {@code href} an {@code xml-stylesheet} processing instruction names is content of the document being scanned, so
  * {@link TransformerFactory#getAssociatedStylesheet(Source, String, String, String) getAssociatedStylesheet} treats it as any other content-named reference:
  * install a {@link URIResolver} resolving that href to compile the stylesheet it points at. Without one, the returned {@link Source} carries empty content

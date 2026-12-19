@@ -28,12 +28,14 @@ import javax.xml.transform.Source;
 import javax.xml.transform.Transformer;
 import javax.xml.transform.TransformerException;
 import javax.xml.transform.URIResolver;
+import javax.xml.transform.sax.SAXSource;
+import javax.xml.transform.stream.StreamSource;
+
+import org.xml.sax.InputSource;
 
 /**
- * {@link Transformer} wrapper that rewrites the Source on every {@link Transformer#transform(Source, Result)} call through
- * {@link SecureSAXParserFactory#secure(Source, boolean)} before delegating, and keeps an ignore-all {@link URIResolver} floor so runtime {@code document()}
- * calls a
- * caller does not resolve return empty rather than being fetched.
+ * {@link Transformer} wrapper that supplies a secure reader for stream inputs and SAX inputs without a reader. It keeps an ignore-all
+ * {@link URIResolver} floor so runtime {@code document()} calls the caller does not resolve return empty.
  * <p>
  * The floor is installed on the delegate transformer at construction, seeded with the resolver the delegate already carried, or with the factory's
  * compile-time resolver where it carried none; {@link #setURIResolver(URIResolver)} routes a caller's resolver through it rather than replacing it, so the
@@ -144,12 +146,29 @@ final class SecureTransformer extends Transformer {
     /**
      * {@inheritDoc}
      *
-     * @throws IllegalStateException     Thrown if the underlying implementation cannot provide a secure reader.
+     * <p>
+     * Converting an empty {@link StreamSource} to a {@link SAXSource} would ask the parser to read a missing system ID. A fresh document node
+     * lets the stylesheet match {@code /} even when there is no document element.
+     * </p>
+     *
+     * @throws IllegalStateException     Thrown if the underlying implementation cannot provide a secure reader or create an empty document.
      * @throws FactoryConfigurationError Thrown from a factory in case of a {@link java.util.ServiceConfigurationError service configuration error} or
      *                                   if the implementation is not available or cannot be instantiated.
      */
     @Override
     public void transform(final Source xmlSource, final Result outputTarget) throws TransformerException {
-        delegate.transform(SecureSAXParserFactory.secure(xmlSource, overrideDefaultParser), outputTarget);
+        final Source source;
+        if (xmlSource instanceof StreamSource) {
+            // Capture lazy getters once. StreamSource.isEmpty() can reset a supplied stream and is unavailable on Java 8.
+            final InputSource input = SAXSource.sourceToInputSource(xmlSource);
+            if (input.getByteStream() == null && input.getCharacterStream() == null && input.getSystemId() == null && input.getPublicId() == null) {
+                source = FallbackIgnoreURIResolver.newEmptyDOMSource(overrideDefaultParser);
+            } else {
+                source = new SAXSource(SecureSAXParserFactory.newXMLReader(overrideDefaultParser), input);
+            }
+        } else {
+            source = SecureSAXParserFactory.secure(xmlSource, overrideDefaultParser);
+        }
+        delegate.transform(source, outputTarget);
     }
 }
