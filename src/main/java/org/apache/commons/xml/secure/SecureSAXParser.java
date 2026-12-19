@@ -17,16 +17,23 @@
 
 package org.apache.commons.xml.secure;
 
+import java.io.IOException;
 import java.util.Objects;
 
 import javax.xml.parsers.SAXParser;
 import javax.xml.validation.Schema;
 
+import org.xml.sax.ContentHandler;
+import org.xml.sax.DTDHandler;
+import org.xml.sax.EntityResolver;
+import org.xml.sax.ErrorHandler;
+import org.xml.sax.InputSource;
 import org.xml.sax.Parser;
 import org.xml.sax.SAXException;
 import org.xml.sax.SAXNotRecognizedException;
 import org.xml.sax.SAXNotSupportedException;
 import org.xml.sax.XMLReader;
+import org.xml.sax.helpers.DefaultHandler;
 import org.xml.sax.helpers.XMLReaderAdapter;
 
 /**
@@ -41,11 +48,153 @@ import org.xml.sax.helpers.XMLReaderAdapter;
  * <p>
  * The secure reader is computed lazily on first access and cached: securing an {@link XMLReader} can install a new wrapper (Android's Expat path), so
  * every parse must run through the same instance. The {@code parse(...)} overloads inherited from {@link SAXParser} dispatch virtually to
- * {@link #getXMLReader()}
- * and {@link #getParser()}, so they too run through the secure views without further overrides.
+ * {@link #getXMLReader()} and {@link #getParser()}, so they too run through the secure views without further overrides.
  * </p>
  */
 final class SecureSAXParser extends SAXParser {
+
+    /**
+     * Restores one namespace feature if the SAX 1 adapter changed it.
+     *
+     * <p>
+     * With a separate resource for each feature, try-with-resources attempts both restorations and preserves the original parse exception if either fails.
+     * </p>
+     */
+    private static final class NamespaceFeature implements AutoCloseable {
+        private final XMLReader reader;
+        private final String name;
+        private final boolean value;
+
+        /**
+         * Saves the feature value in effect immediately before a SAX 1 parse.
+         *
+         * @param reader The shared secure reader.
+         * @param name The SAX feature name.
+         * @throws SAXException if the reader cannot report the feature value.
+         */
+        NamespaceFeature(final XMLReader reader, final String name) throws SAXException {
+            this.reader = reader;
+            this.name = name;
+            value = reader.getFeature(name);
+        }
+
+        @Override
+        public void close() throws SAXException {
+            if (reader.getFeature(name) != value) {
+                reader.setFeature(name, value);
+            }
+        }
+    }
+
+    /**
+     * Adapts the shared secure reader for the duration of a SAX 1 parse.
+     *
+     * <p>
+     * {@link XMLReaderAdapter} changes both namespace features and installs itself as the content handler. Its other setters write directly to the reader,
+     * including when {@link SAXParser#parse(InputSource, org.xml.sax.HandlerBase)} registers a handler. Keep those registrations local until parsing starts,
+     * then honor changes immediately as required by {@link Parser}.
+     * </p>
+     */
+    private static final class Sax1Adapter extends XMLReaderAdapter {
+
+        /**
+         * Inherit the reader's current handler until the caller explicitly sets one, including {@code null} to clear it.
+         */
+        private static final DefaultHandler UNSET = new DefaultHandler();
+
+        private final XMLReader reader;
+        private DTDHandler dtdHandler = UNSET;
+        private EntityResolver entityResolver = UNSET;
+        private ErrorHandler errorHandler = UNSET;
+        private boolean parsing;
+
+        /**
+         * Creates the SAX 1 view of the parser's secure reader.
+         *
+         * @param reader The shared secure reader.
+         */
+        Sax1Adapter(final XMLReader reader) {
+            super(reader);
+            this.reader = reader;
+        }
+
+        @Override
+        public void parse(final InputSource input) throws IOException, SAXException {
+            final ContentHandler content = reader.getContentHandler();
+            final DTDHandler dtd = reader.getDTDHandler();
+            final EntityResolver resolver = reader.getEntityResolver();
+            final ErrorHandler error = reader.getErrorHandler();
+            // Restore namespaces before disabling prefixes. A reader can require at least one of the two features to be enabled.
+            try (NamespaceFeature prefixes = new NamespaceFeature(reader, "http://xml.org/sax/features/namespace-prefixes");
+                    NamespaceFeature namespaces = new NamespaceFeature(reader, "http://xml.org/sax/features/namespaces")) {
+                parsing = true;
+                if (dtdHandler != UNSET) {
+                    reader.setDTDHandler(dtdHandler);
+                }
+                if (entityResolver != UNSET) {
+                    reader.setEntityResolver(entityResolver);
+                }
+                if (errorHandler != UNSET) {
+                    reader.setErrorHandler(errorHandler);
+                }
+                super.parse(input);
+            } finally {
+                parsing = false;
+                // Leave unchanged handlers alone. On the JDK and Xerces, calling setErrorHandler(null) can silence the reader's default diagnostics.
+                if (reader.getContentHandler() != content) {
+                    reader.setContentHandler(content);
+                }
+                if (reader.getDTDHandler() != dtd) {
+                    reader.setDTDHandler(dtd);
+                }
+                if (reader.getEntityResolver() != resolver) {
+                    reader.setEntityResolver(resolver);
+                }
+                if (reader.getErrorHandler() != error) {
+                    reader.setErrorHandler(error);
+                }
+            }
+        }
+
+        @Override
+        public void parse(final String systemId) throws IOException, SAXException {
+            parse(new InputSource(systemId));
+        }
+
+        /**
+         * Clears the SAX 1 document handler and resumes inheriting the reader's DTD handler, entity resolver and error handler.
+         */
+        void reset() {
+            setDocumentHandler(null);
+            dtdHandler = UNSET;
+            entityResolver = UNSET;
+            errorHandler = UNSET;
+        }
+
+        @Override
+        public void setDTDHandler(final DTDHandler handler) {
+            dtdHandler = handler;
+            if (parsing) {
+                reader.setDTDHandler(handler);
+            }
+        }
+
+        @Override
+        public void setEntityResolver(final EntityResolver resolver) {
+            entityResolver = resolver;
+            if (parsing) {
+                reader.setEntityResolver(resolver);
+            }
+        }
+
+        @Override
+        public void setErrorHandler(final ErrorHandler handler) {
+            errorHandler = handler;
+            if (parsing) {
+                reader.setErrorHandler(handler);
+            }
+        }
+    }
 
     /** Schema exposed by the factory when this parser was created, if the delegate holds the native schema. */
     private final Schema attachedSchema;
@@ -73,7 +222,7 @@ final class SecureSAXParser extends SAXParser {
         if (secureParser == null) {
             final XMLReader reader = getXMLReader();
             // Reuse the reader directly if it already is a SAX 1 parser; otherwise adapt it, so the SAX 1 path runs through the same secure reader.
-            secureParser = reader instanceof Parser ? (Parser) reader : new XMLReaderAdapter(reader);
+            secureParser = reader instanceof Parser ? (Parser) reader : new Sax1Adapter(reader);
         }
         return secureParser;
     }
@@ -114,7 +263,11 @@ final class SecureSAXParser extends SAXParser {
     @Override
     public void reset() {
         delegate.reset();
-        // The JAXP reset contract reverts the delegate to its just-created state, which strips the securing from the one reader it hands out for its lifetime.
+        // The delegate cannot clear the cached adapter's own handlers. Callers may still hold this same Parser after reset.
+        if (secureParser instanceof Sax1Adapter) {
+            ((Sax1Adapter) secureParser).reset();
+        }
+        // The JDK and Xerces reset their existing reader, removing the resolver we installed. Restore it for callers holding either view.
         if (secureXMLReader instanceof SecureXMLReader) {
             ((SecureXMLReader) secureXMLReader).restoreFloor();
         } else {

@@ -444,6 +444,12 @@ SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
         Keeping a <code>DocumentBuilder</code> or <code>SAXParser</code> and calling its <code>reset()</code> method between documents saves both,
         and <code>reset()</code> itself costs next to nothing while keeping handler state from leaking between parses.
       </p>
+      <p>
+        When you use both <code>SAXParser.getParser()</code> (SAX 1) and <code>SAXParser.getXMLReader()</code> (SAX 2),
+        the two views share the same secure reader. After each SAX 1 parse, even if it fails, the adapter restores the reader's
+        namespace settings and handlers. Calling <code>SAXParser.reset()</code> also clears the SAX 1 handlers on a
+        <code>Parser</code> reference you kept from before the reset.
+      </p>
     </section>
   </section>
   <section id="configuration">
