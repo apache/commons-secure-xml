@@ -78,6 +78,8 @@ class ShadingFootprintTest {
             "ParserSchema",
             "SecureException",
             "SecureSAXParser",
+            "SecureSAXParser$NamespaceFeature",
+            "SecureSAXParser$Sax1Adapter",
             "SecureSAXParserFactory",
             "SecureSAXParserFactory$1",
             "SecureSAXParserFactory$SecureExpatXMLReader",
