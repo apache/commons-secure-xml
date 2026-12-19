@@ -34,6 +34,7 @@ import org.xml.sax.SAXException;
 import org.xml.sax.SAXParseException;
 import org.xml.sax.XMLFilter;
 import org.xml.sax.XMLReader;
+import org.xml.sax.ext.EntityResolver2;
 import org.xml.sax.ext.LexicalHandler;
 import org.xml.sax.helpers.XMLFilterImpl;
 
@@ -50,12 +51,18 @@ import org.xml.sax.helpers.XMLFilterImpl;
  * </p>
  *
  * <p>
+ * The parent sees the filter as its resolver. Implementing {@link EntityResolver2} lets the parent select the extended callbacks when
+ * {@code use-entity-resolver2} is enabled. {@link XMLFilterImpl} already forwards the two-argument callback. Unresolved requests return to the
+ * parent, where a secure reader applies its fallback.
+ * </p>
+ *
+ * <p>
  * Every parse runs on the one {@link SecureTransformer} the filter is constructed with, the way every stock TrAX filter is built from a single
  * Transformer. The filter is therefore reusable for successive parses and inherits that transformer's reuse contract: one parse at a time, not two threads at
  * once.
  * </p>
  */
-final class SecureXMLFilter extends XMLFilterImpl implements ErrorListener {
+final class SecureXMLFilter extends XMLFilterImpl implements EntityResolver2, ErrorListener {
 
     /**
      * System ID of the {@link InputSource} substituted for a caller's {@code null} one in {@link #parse(InputSource)}; a URN, so nothing can fetch it.
@@ -133,6 +140,11 @@ final class SecureXMLFilter extends XMLFilterImpl implements ErrorListener {
         throw e;
     }
 
+    @Override
+    public InputSource getExternalSubset(final String name, final String baseURI) throws SAXException, IOException {
+        return FallbackIgnoreEntityResolver2.getExternalSubset(getEntityResolver(), name, baseURI);
+    }
+
     /**
      * Gets the Transformer this filter drives.
      *
@@ -171,6 +183,11 @@ final class SecureXMLFilter extends XMLFilterImpl implements ErrorListener {
             }
             throw new SAXException(e);
         }
+    }
+
+    @Override
+    public InputSource resolveEntity(final String name, final String publicId, final String baseURI, final String systemId) throws SAXException, IOException {
+        return FallbackIgnoreEntityResolver2.resolveWithDelegate(getEntityResolver(), name, publicId, baseURI, systemId);
     }
 
     /**

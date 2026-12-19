@@ -507,6 +507,14 @@ builder.setEntityResolver((publicId, systemId) -&gt; ALLOWED.contains(systemId) 
     </pre>
       </div>
       <p>
+        For an <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/org/xml/sax/ext/EntityResolver2.html"><code>EntityResolver2</code></a>,
+        the parser selects the callback. With <code>http://xml.org/sax/features/use-entity-resolver2</code> enabled, the four-argument
+        <code>resolveEntity</code> receives the base URI and system identifier separately. When the feature is disabled or unsupported,
+        the parser uses the two-argument callback. XML filters created by {@link org.apache.commons.xml.secure.SecureTransformerFactory}
+        forward the parent reader's choice and any <code>getExternalSubset</code> request. Returning <code>null</code> from
+        <code>getExternalSubset</code> means there is no extra DTD subset to add.
+      </p>
+      <p>
         <strong>External references during schema compilation and validation</strong> on
         <code>SchemaFactory</code>
         ,
