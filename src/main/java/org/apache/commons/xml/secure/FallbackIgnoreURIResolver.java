@@ -74,6 +74,16 @@ final class FallbackIgnoreURIResolver implements URIResolver {
         }
     }
 
+    /**
+     * Creates a fresh document with no document element for an empty transformation input or an unresolved URI.
+     *
+     * @param overrideDefaultParser whether to use the configured parser provider instead of the platform default.
+     * @return an empty document source.
+     */
+    static DOMSource newEmptyDOMSource(final boolean overrideDefaultParser) {
+        return new DOMSource(newEmptyDocument(SecureDocumentBuilderFactory.newNSInstance(overrideDefaultParser)));
+    }
+
     private URIResolver delegate;
 
     /**
@@ -103,8 +113,7 @@ final class FallbackIgnoreURIResolver implements URIResolver {
      */
     FallbackIgnoreURIResolver(final URIResolver delegate, final Supplier<Source> emptySource, final BooleanSupplier overrideDefaultParser) {
         this.delegate = delegate;
-        this.emptySource = emptySource != null ? emptySource
-                : () -> new DOMSource(newEmptyDocument(SecureDocumentBuilderFactory.newNSInstance(overrideDefaultParser.getAsBoolean())));
+        this.emptySource = emptySource != null ? emptySource : () -> newEmptyDOMSource(overrideDefaultParser.getAsBoolean());
         this.overrideDefaultParser = overrideDefaultParser;
     }
 
