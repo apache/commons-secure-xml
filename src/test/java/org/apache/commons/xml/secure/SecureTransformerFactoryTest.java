@@ -252,6 +252,7 @@ class SecureTransformerFactoryTest {
         assertNull(factory.newTransformerHandler());
         assertNull(factory.newTransformerHandler(stylesheet()));
         assertNull(factory.newTransformerHandler(templates));
+        assertNull(factory.newTransformerHandler(new SecureTemplates(templates, null, null, false)));
         // A filter has no null to hand back: a null in this contract would mean the factory has no filters at all.
         assertThrows(TransformerConfigurationException.class, () -> factory.newXMLFilter(stylesheet()));
         factory.setAttribute("test", "value");

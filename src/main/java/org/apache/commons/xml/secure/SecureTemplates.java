@@ -26,10 +26,10 @@ import javax.xml.transform.Templates;
 import javax.xml.transform.Transformer;
 import javax.xml.transform.TransformerConfigurationException;
 import javax.xml.transform.URIResolver;
+import javax.xml.transform.sax.TransformerHandler;
 
 /**
- * {@link Templates} wrapper whose only purpose is to return a {@link SecureTransformer} from {@link Templates#newTransformer()}, with the factory's
- * compile-time {@link URIResolver} pre-installed.
+ * Preserves the compile-time {@link URIResolver} for both transformers and SAX transformer handlers created from these {@link Templates}.
  * <p>
  * Both Apache Xalan 2.7 and stock-JDK XSLTC fail to propagate the factory's URIResolver through {@code Templates.newTransformer()}: the produced runtime
  * Transformer has a null URIResolver unless the caller sets one, leaving runtime {@code document()} calls unguarded. Snapshotting the resolver at compile time
@@ -95,5 +95,15 @@ final class SecureTemplates implements Templates {
         // Some implementations return null rather than throw, so preserve the delegate's behavior instead of enforcing the contract.
         // For example, https://issues.apache.org/jira/browse/XALANJ-2410
         return transformer != null ? new SecureTransformer(transformer, factoryUriResolver, emptySource, overrideDefaultParser) : null;
+    }
+
+    /**
+     * Applies the same compile-time settings to a handler as to a transformer created directly from these templates.
+     *
+     * @param handler The provider's handler, which may be {@code null} on failure.
+     * @return The secured handler, or {@code null} if the provider returned none.
+     */
+    TransformerHandler secure(final TransformerHandler handler) {
+        return handler == null ? null : new SecureTransformerHandler(handler, factoryUriResolver, emptySource, overrideDefaultParser);
     }
 }
