@@ -465,9 +465,28 @@ public final class SecureSAXParserFactory {
      *                                   configuration error} or if the implementation is not available or cannot be instantiated.
      */
     static Source secure(final Source source, final boolean overrideDefaultParser) {
+        return secure(source, overrideDefaultParser, null);
+    }
+
+    /**
+     * Secures a source and installs the given resolver only on a reader created here. A reader supplied by the caller retains its own resolver.
+     *
+     * @param source The source to secure.
+     * @param overrideDefaultParser Whether to override the JDK's default parser.
+     * @param resolver The resolver to consult before the secure reader's fallback, or {@code null} for the fallback alone.
+     * @return A secure source.
+     */
+    static Source secure(final Source source, final boolean overrideDefaultParser, final EntityResolver resolver) {
         if (source instanceof StreamSource || source instanceof SAXSource && ((SAXSource) source).getXMLReader() == null) {
             final InputSource inputSource = SAXSource.sourceToInputSource(source);
-            return inputSource == null ? source : new SAXSource(newXMLReader(overrideDefaultParser), inputSource);
+            if (inputSource == null) {
+                return source;
+            }
+            final XMLReader reader = newXMLReader(overrideDefaultParser);
+            if (resolver != null) {
+                reader.setEntityResolver(resolver);
+            }
+            return new SAXSource(reader, inputSource);
         }
         return source;
     }

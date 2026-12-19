@@ -29,6 +29,7 @@ import javax.xml.validation.SchemaFactoryConfigurationError;
 import javax.xml.validation.Validator;
 
 import org.w3c.dom.ls.LSResourceResolver;
+import org.xml.sax.EntityResolver;
 import org.xml.sax.ErrorHandler;
 import org.xml.sax.SAXException;
 import org.xml.sax.SAXNotRecognizedException;
@@ -49,6 +50,12 @@ import org.xml.sax.SAXNotSupportedException;
  * <p>
  * The same guarantees apply to {@link javax.xml.validation.Validator} and {@link javax.xml.validation.ValidatorHandler} instances produced from the resulting
  * {@link javax.xml.validation.Schema}.
+ * </p>
+ * <p>
+ * Use {@link SchemaFactory#setResourceResolver(LSResourceResolver)} to supply approved resources during compilation. When the library creates
+ * a reader for a {@link javax.xml.transform.stream.StreamSource} or a {@link javax.xml.transform.sax.SAXSource} without a reader, the resolver
+ * also receives requests for the schema document's DTD and external entities with type {@link XMLConstants#XML_DTD_NS_URI}. A caller-supplied
+ * reader retains its own entity resolver. Configure validation-time resolution separately on the validator or validator handler.
  * </p>
  * <p>
  * When a secure DOM or SAX factory and a compiled schema use the same JDK or Apache Xerces implementation, the parser can use the schema's fixed
@@ -100,16 +107,15 @@ public final class SecureSchemaFactory {
      * <ol>
      *   <li>{@link SecureSchemaFactory} installs an ignore-all {@link FallbackIgnoreLSResourceResolver} floor on the factory (blocking
      *       {@code xs:import}/{@code xs:include}/{@code xs:redefine} at compile time) and rewrites the Source on every {@code newSchema(Source[])} entry point
-     *       through {@link SecureSAXParserFactory#secure(Source, boolean)}.</li>
+     *       through {@link SecureSAXParserFactory#secure(Source, boolean, EntityResolver)}.</li>
      *   <li>{@link SecureSchema} wraps every Validator/ValidatorHandler the inner Schema produces and re-installs the floor on each (blocking
      *       {@code xsi:schemaLocation} at validation time), since neither the JDK nor Xerces reliably propagates it through {@code Schema}.</li>
      *   <li>{@link SecureValidator} rewrites the Source on every {@link Validator#validate(Source)} call.</li>
      * </ol>
      *
      * <p>
-     * The secure reader supplied by {@link SecureSAXParserFactory#secure(Source, boolean)} already carries {@code FEATURE_SECURE_PROCESSING} and the processing
-     * limits, so a
-     * DOCTYPE, external entity or Billion Laughs payload in the schema or instance document is bounded there rather than on this factory. One limit it cannot
+     * The secure reader supplied by {@link SecureSAXParserFactory#secure(Source, boolean, EntityResolver)} enforces processing limits on the schema
+     * document, including its DTD and entities. One limit it cannot
      * supply is content-model expansion: a large {@code maxOccurs} is expanded by the schema loader when it builds the DFA, after parsing and without the
      * reader, so {@code FEATURE_SECURE_PROCESSING} is set on the factory as well, which is what installs that bound on external Xerces (the stock JDK applies
      * it unconditionally). The JAXP 1.5 {@code ACCESS_EXTERNAL_*} properties are still not set explicitly: the resolver floor already blocks the same fetches
@@ -201,7 +207,9 @@ public final class SecureSchemaFactory {
         }
 
         /**
-         * Secures every schema source through {@link SecureSAXParserFactory#secure(Source, boolean)}.
+         * Secures every schema source through {@link SecureSAXParserFactory#secure(Source, boolean, EntityResolver)}.
+         * The schema loader resolves imports and includes, but the XML reader encounters the schema's own DTD and external entities
+         * before the loader sees the schema declarations. Both need access to the caller's resource resolver.
          *
          * @param schemas The schema sources to secure; must not be {@code null}.
          * @return a new array of secure sources.
@@ -212,8 +220,10 @@ public final class SecureSchemaFactory {
         private Source[] secure(final Source[] schemas) {
             final Source[] secure = new Source[schemas.length];
             final boolean overrideDefaultParser = overrideDefaultParser();
+            final LSResourceResolver resolver = getResourceResolver();
+            final EntityResolver entities = resolver == null ? null : new SchemaEntityResolver(resolver);
             for (int i = 0; i < schemas.length; i++) {
-                secure[i] = SecureSAXParserFactory.secure(schemas[i], overrideDefaultParser);
+                secure[i] = SecureSAXParserFactory.secure(schemas[i], overrideDefaultParser, entities);
             }
             return secure;
         }
@@ -307,9 +317,8 @@ public final class SecureSchemaFactory {
      * Secures a {@link SchemaFactory}.
      *
      * <p>
-     * Schema compilation and validation use the same resolver floor on every implementation. The reader used to parse schema
-     * and instance documents is secured separately, through {@link SecureSAXParserFactory#secure(javax.xml.transform.Source, boolean)}; the factory carries
-     * {@code FEATURE_SECURE_PROCESSING} for the one limit that reader cannot supply, the loader's content-model expansion.
+     * Schema compilation and validation use the same resolver floor on every implementation. {@link SecureSAXParserFactory} secures the readers
+     * for schema and instance documents separately. The factory carries {@code FEATURE_SECURE_PROCESSING} to bound content-model expansion in the loader.
      * </p>
      *
      * @param factory The factory to secure; never {@code null}.

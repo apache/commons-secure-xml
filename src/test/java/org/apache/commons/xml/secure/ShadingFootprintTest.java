@@ -166,6 +166,7 @@ class ShadingFootprintTest {
     private static final Set<String> SCHEMA_FACTORY = saxParserFactoryPlus(
             "FallbackIgnoreEntityResolver2",
             "FallbackIgnoreLSResourceResolver",
+            "SchemaEntityResolver",
             "SecureException",
             "SecureSAXParser",
             "SecureSAXParserFactory",
