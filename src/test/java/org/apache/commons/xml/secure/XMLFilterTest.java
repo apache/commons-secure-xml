@@ -19,7 +19,10 @@ package org.apache.commons.xml.secure;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -47,6 +50,8 @@ import org.xml.sax.ErrorHandler;
 import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
 import org.xml.sax.XMLFilter;
+import org.xml.sax.ext.DefaultHandler2;
+import org.xml.sax.ext.EntityResolver2;
 import org.xml.sax.helpers.AttributesImpl;
 import org.xml.sax.helpers.DefaultHandler;
 import org.xml.sax.helpers.XMLFilterImpl;
@@ -215,6 +220,53 @@ class XMLFilterTest {
         assertFalse(filterAndCapture(filter, "<root/>").contains(AttackTestSupport.LEAKED_MARKER), "document() through XMLFilter(Templates) leaked");
     }
 
+    /**
+     * Checks that an already attached parent sees resolver changes. A plain resolver receives the absolute JAR URL, and an extended resolver
+     * receives the original arguments. A declined request must return to the parent for its own fallback policy.
+     *
+     * @throws Exception if filter creation or resolution fails.
+     */
+    @Test
+    void secureFilterForwardsToCurrentResolver() throws Exception {
+        final XMLFilter filter = SaxSurfaceTestSupport.secureFactory().newXMLFilter(AttackTestSupport.streamSource(IDENTITY_XSLT));
+        final SelfDrivenParent parent = new SelfDrivenParent();
+        filter.setParent(parent);
+        final EntityResolver2 resolver = assertInstanceOf(EntityResolver2.class, parent.getEntityResolver());
+        final String base = "jar:file:/lib/a.jar!/dir/doc.xml";
+        final InputSource supplied = new InputSource("file:/mapped.dtd");
+        filter.setEntityResolver((publicId, systemId) -> {
+            assertEquals("public", publicId);
+            assertEquals("jar:file:/lib/a.jar!/dir/my%20info.dtd", systemId);
+            return supplied;
+        });
+        assertNull(resolver.getExternalSubset("root", base));
+        assertSame(supplied, resolver.resolveEntity("name", "public", base, "my info.dtd"));
+        filter.setEntityResolver(new DefaultHandler2() {
+            @Override
+            public InputSource getExternalSubset(final String name, final String baseURI) {
+                assertEquals("root", name);
+                assertEquals(base, baseURI);
+                return supplied;
+            }
+
+            @Override
+            public InputSource resolveEntity(final String name, final String publicId, final String baseURI, final String systemId) {
+                assertEquals("name", name);
+                assertEquals("public", publicId);
+                assertEquals(base, baseURI);
+                assertEquals("my info.dtd", systemId);
+                return supplied;
+            }
+        });
+        assertSame(supplied, resolver.getExternalSubset("root", base));
+        assertSame(supplied, resolver.resolveEntity("name", "public", base, "my info.dtd"));
+        filter.setEntityResolver((publicId, systemId) -> null);
+        assertNull(resolver.resolveEntity("name", "public", base, "my info.dtd"));
+        filter.setEntityResolver(null);
+        assertNull(resolver.getExternalSubset("root", base));
+        assertNull(resolver.resolveEntity("name", "public", base, "my info.dtd"));
+    }
+
     @Test
     void secureFilterKeepsAResolverTheCallersTemplatesSet() throws Exception {
         final Templates compiled = TransformerFactory.newInstance().newTemplates(AttackTestSupport.resourceSource("with-document.xsl"));
@@ -291,6 +343,31 @@ class XMLFilterTest {
         final String repeated = filterAndCapture(filter, entityPayload());
         assertTrue(repeated.contains("resolved-by-caller"), "caller-set EntityResolver should still be reached on a repeated parse");
         assertFalse(repeated.contains(AttackTestSupport.LEAKED_MARKER), "the real external resource must not be fetched on a repeated parse");
+    }
+
+    /**
+     * Checks that a resolver installed before the filter creates its own parent can supply an external subset for a DOCTYPE without a system ID.
+     * The entity in that subset must be available to the transformation.
+     *
+     * @throws Exception if the filter cannot parse or transform the document.
+     */
+    @Test
+    void secureFilterUsesExternalSubset() throws Exception {
+        Assumptions.assumeFalse(AttackTestSupport.IS_ANDROID, "Android's Expat does not request an external subset");
+        final SAXTransformerFactory factory = SaxSurfaceTestSupport.secureFactory();
+        final XMLFilter filter = factory.newXMLFilter(factory.newTemplates(AttackTestSupport.streamSource(IDENTITY_XSLT)));
+        final String document = "https://example.test/dir/doc.xml";
+        filter.setEntityResolver(new DefaultHandler2() {
+            @Override
+            public InputSource getExternalSubset(final String name, final String baseURI) {
+                assertEquals("root", name);
+                assertEquals(document, baseURI);
+                return new InputSource(new StringReader("<!ENTITY value 'from-subset'>"));
+            }
+        });
+        final InputSource input = new InputSource(new StringReader("<!DOCTYPE root><root>&value;</root>"));
+        input.setSystemId(document);
+        assertEquals("from-subset", AttackTestSupport.captureCharacters(filter, input));
     }
 
     @Test

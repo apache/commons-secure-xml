@@ -42,6 +42,7 @@ The <action> type attribute can be add, update, fix, or remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Preserve DOM ID lookup, schema type information, whitespace normalization and unparsed entity validation when attaching a compiled schema to a matching JDK or Apache Xerces DOM or SAX parser.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Preserve XML 1.1 restricted characters and line breaks in attribute values when validating a StreamSource into a StreamResult. Reject processing instructions that cannot preserve these characters.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Treat a StreamSource without streams or identifiers as an empty document in Transformer.transform(Source, Result).</action>
+      <action type="fix" dev="ggregory" due-to="Gary Gregory">Honor the SAX use-entity-resolver2 feature in DOM and SAX parsers and forward EntityResolver2 callbacks through XML filters.</action>
       <!-- ADD -->
       <!-- UPDATE -->
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump Apache Commons Parent from 107 to 108 (#127).</action>

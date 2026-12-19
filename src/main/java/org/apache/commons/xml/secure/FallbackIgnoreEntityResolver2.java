@@ -98,6 +98,20 @@ final class FallbackIgnoreEntityResolver2 extends DefaultHandler2 {
     }
 
     /**
+     * Asks an extended resolver for a synthetic external subset. A {@code null} answer means there is no subset to add.
+     *
+     * @param resolver the caller's resolver, or {@code null}.
+     * @param name the document element name.
+     * @param baseURI the document's base URI.
+     * @return the supplied subset, or {@code null}.
+     * @throws SAXException if the resolver reports a SAX error.
+     * @throws IOException if the resolver reports an I/O error.
+     */
+    static InputSource getExternalSubset(final EntityResolver resolver, final String name, final String baseURI) throws SAXException, IOException {
+        return resolver instanceof EntityResolver2 ? ((EntityResolver2) resolver).getExternalSubset(name, baseURI) : null;
+    }
+
+    /**
      * Resolves a reference within a JAR, keeping parent directory references within the archive root.
      *
      * @param entry The raw entry name starting with a slash, including any query.
@@ -134,6 +148,26 @@ final class FallbackIgnoreEntityResolver2 extends DefaultHandler2 {
     }
 
     /**
+     * Forwards a four-argument callback without applying the fallback. A plain resolver needs an absolute system ID because it receives no base URI.
+     *
+     * @param resolver the caller's resolver, or {@code null}.
+     * @param name the entity name.
+     * @param publicId the public identifier.
+     * @param baseURI the base URI for relative references.
+     * @param systemId the system identifier as supplied by the parser.
+     * @return the resolver's answer, or {@code null} if unresolved.
+     * @throws SAXException if the resolver reports a SAX error.
+     * @throws IOException if the resolver reports an I/O error.
+     */
+    static InputSource resolveWithDelegate(final EntityResolver resolver, final String name, final String publicId, final String baseURI, final String systemId)
+            throws SAXException, IOException {
+        if (resolver instanceof EntityResolver2) {
+            return ((EntityResolver2) resolver).resolveEntity(name, publicId, baseURI, systemId);
+        }
+        return resolver == null ? null : resolver.resolveEntity(publicId, absolutize(baseURI, systemId));
+    }
+
+    /**
      * Caller-supplied resolver consulted first, or {@code null} for a pure ignore-all floor.
      */
     private EntityResolver delegate;
@@ -158,8 +192,7 @@ final class FallbackIgnoreEntityResolver2 extends DefaultHandler2 {
 
     @Override
     public InputSource getExternalSubset(final String name, final String baseURI) throws SAXException, IOException {
-        // A null return means "no synthetic subset", not "unresolved"; nothing is fetched.
-        return delegate instanceof EntityResolver2 ? ((EntityResolver2) delegate).getExternalSubset(name, baseURI) : null;
+        return getExternalSubset(delegate, name, baseURI);
     }
 
     /**
@@ -167,13 +200,12 @@ final class FallbackIgnoreEntityResolver2 extends DefaultHandler2 {
      * fetched nor leaked and the parse continues with no replacement text. The returned source echoes the requested identifiers (with {@code systemId}
      * absolutized): the parser reads the empty byte stream, but Xerces still derives the entity's base URI from the system ID and fails on a {@code null} one.
      *
-     * @param name     The entity name, or {@code null} on the 2-arg resolution path.
+     * @param name     The entity name, or {@code null} if unavailable.
      * @param publicId The public identifier, or {@code null} if none.
      * @param baseURI  The base URI for relative resolution, or {@code null}.
-     * @param systemId The system IDentifier of the unresolved entity.
+     * @param systemId The system identifier of the unresolved entity.
      * @return an empty {@link InputSource} carrying the requested identifiers.
      * @throws SAXException Thrown when {@value SecureException#THROW_ON_UNRESOLVED} is set: unresolved references are rejected instead of resolved to empty.
-     * @throws IOException  Thrown if an overriding implementation encounters an I/O error; never thrown by the default implementation.
      */
     private InputSource onUnresolved(final String name, final String publicId, final String baseURI, final String systemId) throws SAXException {
         if (SecureException.throwOnUnresolved()) {
@@ -187,24 +219,16 @@ final class FallbackIgnoreEntityResolver2 extends DefaultHandler2 {
 
     @Override
     public InputSource resolveEntity(final String publicId, final String systemId) throws SAXException, IOException {
-        return resolveEntity(null, publicId, null, systemId);
+        // Preserve the parser's two-argument callback even for an EntityResolver2. An absolute system ID may still need spaces escaped.
+        final InputSource resolved = delegate == null ? null : delegate.resolveEntity(publicId, absolutize(null, systemId));
+        return resolved != null ? resolved : onUnresolved(null, publicId, null, systemId);
     }
 
     @Override
     public InputSource resolveEntity(final String name, final String publicId, final String baseURI, final String systemId)
             throws SAXException, IOException {
-        final InputSource resolved = resolveWithDelegate(name, publicId, baseURI, systemId);
+        final InputSource resolved = resolveWithDelegate(delegate, name, publicId, baseURI, systemId);
         return resolved != null ? resolved : onUnresolved(name, publicId, baseURI, systemId);
-    }
-
-    private InputSource resolveWithDelegate(final String name, final String publicId, final String baseURI, final String systemId)
-            throws SAXException, IOException {
-        if (delegate != null) {
-            return delegate instanceof EntityResolver2 ? ((EntityResolver2) delegate).resolveEntity(name, publicId, baseURI, systemId) :
-            // We need to resolve the systemId against baseURI, because a plain EntityResolver expects an absolute URI.
-                    delegate.resolveEntity(publicId, absolutize(baseURI, systemId));
-        }
-        return null;
     }
 
     /**

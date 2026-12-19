@@ -22,22 +22,73 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
+
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.xml.sax.EntityResolver;
 import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
+import org.xml.sax.XMLFilter;
+import org.xml.sax.XMLReader;
 import org.xml.sax.ext.DefaultHandler2;
 import org.xml.sax.ext.EntityResolver2;
 
 class FallbackIgnoreEntityResolver2Test {
+
+    private static final String USE_ENTITY_RESOLVER2 = "http://xml.org/sax/features/use-entity-resolver2";
+
+    private static void assertResolverFeatureChanges(final XMLReader reader) throws Exception {
+        // Saxon requires distinct document URIs when one filter transforms successive inputs.
+        reader.setEntityResolver(identifyingResolver());
+        reader.setFeature(USE_ENTITY_RESOLVER2, false);
+        assertEquals("two", AttackTestSupport.captureCharacters(reader, documentWithExternalDtd("first.xml")));
+        reader.setFeature(USE_ENTITY_RESOLVER2, true);
+        assertEquals("four", AttackTestSupport.captureCharacters(reader, documentWithExternalDtd("doc.xml")));
+    }
+
+    private static InputSource documentWithExternalDtd(final String fileName) {
+        final InputSource document = AttackTestSupport.inputSource("<!DOCTYPE root PUBLIC 'public' 'info.dtd'><root>&message;</root>");
+        document.setSystemId("https://example.test/dir/" + fileName);
+        return document;
+    }
+
+    /**
+     * Each callback verifies the form of the system identifier and supplies a DTD that identifies the callback in the parsed text.
+     * Override both methods because {@link DefaultHandler2} itself forwards the two-argument call to its four-argument method.
+     *
+     * @return a resolver that distinguishes the two SAX callbacks.
+     */
+    private static EntityResolver2 identifyingResolver() {
+        return new DefaultHandler2() {
+            @Override
+            public InputSource resolveEntity(final String publicId, final String systemId) {
+                assertEquals("public", publicId);
+                assertEquals("https://example.test/dir/info.dtd", systemId);
+                return AttackTestSupport.inputSource("<!ENTITY message 'two'>");
+            }
+
+            @Override
+            public InputSource resolveEntity(final String name, final String publicId, final String baseURI, final String systemId) {
+                assertEquals("public", publicId);
+                assertEquals("https://example.test/dir/doc.xml", baseURI);
+                assertEquals("info.dtd", systemId);
+                return AttackTestSupport.inputSource("<!ENTITY message 'four'>");
+            }
+        };
+    }
 
     /**
      * Checks that the empty fallback source carries the same system identifier passed to the plain resolver.
@@ -48,6 +99,7 @@ class FallbackIgnoreEntityResolver2Test {
      * </p>
      *
      * <p>
+     * Without a base URI, both callback signatures must still escape spaces in absolute system identifiers and preserve existing escapes.
      * Direct calls also exercise malformed URIs and {@code #part} to check defensive handling. XML forbids fragments in system identifiers.
      * </p>
      *
@@ -91,6 +143,7 @@ class FallbackIgnoreEntityResolver2Test {
         "file:/bad%XX/doc.xml, info.dtd, info.dtd",
         "urn:example:document, info.dtd, info.dtd",
         ", file:/my info.dtd, file:/my%20info.dtd",
+        ", jar:file:/my%20lib.jar!/a b/doc.dtd, jar:file:/my%20lib.jar!/a%20b/doc.dtd",
         ", my info.dtd, my info.dtd"
     })
     void absolutizesSystemIdsForPlainResolversAndFallback(final String baseURI, final String systemId, final String expected) throws Exception {
@@ -104,6 +157,57 @@ class FallbackIgnoreEntityResolver2Test {
         assertEquals(expected, empty.getSystemId());
         assertEquals("public", empty.getPublicId());
         assertEquals(-1, empty.getByteStream().read());
+        if (baseURI == null) {
+            requests.clear();
+            assertEquals(expected, floor.resolveEntity("public", systemId).getSystemId());
+            assertEquals(Collections.singletonList(expected), requests);
+        }
+    }
+
+    /**
+     * Checks that a DOM builder honors the factory's {@code use-entity-resolver2} setting even when the caller implements both callbacks.
+     *
+     * @param enabled whether the parser should use the four-argument callback.
+     * @throws Exception if configuration or parsing fails.
+     */
+    @ParameterizedTest
+    @Tag("dom")
+    @ValueSource(booleans = {false, true})
+    void followsDomResolverFeature(final boolean enabled) throws Exception {
+        assumeTrue(AttackTestSupport.DOM_RESOLVES_INTERNAL_ENTITIES, "platform DOM does not resolve user-defined entities");
+        final DocumentBuilderFactory factory = SecureDocumentBuilderFactory.newInstance();
+        factory.setFeature(USE_ENTITY_RESOLVER2, enabled);
+        final DocumentBuilder builder = AttackTestSupport.strictDocumentBuilder(factory);
+        builder.setEntityResolver(identifyingResolver());
+        assertEquals(enabled ? "four" : "two", builder.parse(documentWithExternalDtd("doc.xml")).getDocumentElement().getTextContent());
+    }
+
+    /**
+     * Checks that a filter forwards the parent's choice of resolver callback. A filter that implements only {@link EntityResolver} loses the
+     * separate base URI and relative system ID even when the parent supports {@link EntityResolver2}.
+     *
+     * @throws Exception if configuration, parsing or transformation fails.
+     */
+    @Test
+    @Tag("trax")
+    void followsFilterResolverFeatureChanges() throws Exception {
+        assumeFalse(AttackTestSupport.IS_ANDROID, "Android's Expat skips external DTDs");
+        final String stylesheet = AttackTestSupport.xsltBody("<xsl:copy-of select='.'/>");
+        final XMLFilter filter = SaxSurfaceTestSupport.secureFactory().newXMLFilter(AttackTestSupport.streamSource(stylesheet));
+        filter.setParent(SecureSAXParserFactory.newNSXMLReader());
+        assertResolverFeatureChanges(filter);
+    }
+
+    /**
+     * Checks that the same SAX reader and resolver switch callbacks when {@code use-entity-resolver2} changes between parses.
+     *
+     * @throws Exception if configuration or parsing fails.
+     */
+    @Test
+    @Tag("sax")
+    void followsSaxResolverFeatureChanges() throws Exception {
+        assumeFalse(AttackTestSupport.IS_ANDROID, "Android's Expat skips external DTDs");
+        assertResolverFeatureChanges(SecureSAXParserFactory.newNSXMLReader());
     }
 
     @Test
@@ -129,27 +233,72 @@ class FallbackIgnoreEntityResolver2Test {
      * <p>
      * {@link EntityResolver2#resolveEntity(String, String, String, String)} accepts a relative system identifier and a separate base URI. The wrapper must
      * pass both through so the caller can match {@code ../my info.dtd} as written and supply its own system identifier for nested references.
+     * Even when both name and base URI are absent, the parser still selected the four-argument callback.
      * </p>
      *
+     * @param entityName the entity name, or {@code null} if unavailable.
+     * @param baseURI the base URI, or {@code null} if unavailable.
      * @throws Exception If the resolver fails.
      */
-    @Test
+    @ParameterizedTest
     @Tag("sax")
-    void preservesExtendedResolverArgumentsAndResult() throws Exception {
-        final String baseURI = "jar:file:/lib/a.jar!/dir/doc.xml";
+    @CsvSource({"name, jar:file:/lib/a.jar!/dir/doc.xml", ","})
+    void preservesExtendedResolverArgumentsAndResult(final String entityName, final String baseURI) throws Exception {
         final InputSource supplied = new InputSource("file:/mapped.dtd");
         final FallbackIgnoreEntityResolver2 floor = new FallbackIgnoreEntityResolver2(new DefaultHandler2() {
             @Override
+            public InputSource resolveEntity(final String publicId, final String systemId) {
+                return fail("The parser selected the four-argument callback");
+            }
+
+            @Override
             public InputSource resolveEntity(final String name, final String publicId, final String base, final String systemId) {
-                assertEquals("name", name);
+                assertEquals(entityName, name);
                 assertEquals("public", publicId);
                 assertEquals(baseURI, base);
                 assertEquals("../my info.dtd", systemId);
                 return supplied;
             }
         });
-        assertSame(supplied, floor.resolveEntity("name", "public", baseURI, "../my info.dtd"));
+        assertSame(supplied, floor.resolveEntity(entityName, "public", baseURI, "../my info.dtd"));
         assertEquals("file:/mapped.dtd", supplied.getSystemId());
+    }
+
+    /**
+     * Checks that a two-argument request stays on that callback even for an {@link EntityResolver2}. If the caller declines, the floor must
+     * supply empty content without retrying the four-argument callback.
+     *
+     * @param resolve whether the caller supplies an input source.
+     * @throws Exception if resolution fails.
+     */
+    @ParameterizedTest
+    @Tag("sax")
+    @ValueSource(booleans = {false, true})
+    void preservesTwoArgumentCallback(final boolean resolve) throws Exception {
+        final InputSource supplied = new InputSource("file:/mapped.dtd");
+        final List<String> requests = new ArrayList<>();
+        final FallbackIgnoreEntityResolver2 floor = new FallbackIgnoreEntityResolver2(new DefaultHandler2() {
+            @Override
+            public InputSource resolveEntity(final String publicId, final String systemId) {
+                assertEquals("public", publicId);
+                requests.add(systemId);
+                return resolve ? supplied : null;
+            }
+
+            @Override
+            public InputSource resolveEntity(final String name, final String publicId, final String baseURI, final String systemId) {
+                return fail("The parser selected the two-argument callback");
+            }
+        });
+        final InputSource result = floor.resolveEntity("public", "file:/info.dtd");
+        assertEquals(Collections.singletonList("file:/info.dtd"), requests);
+        if (resolve) {
+            assertSame(supplied, result);
+        } else {
+            assertEquals("public", result.getPublicId());
+            assertEquals("file:/info.dtd", result.getSystemId());
+            assertEquals(-1, result.getByteStream().read());
+        }
     }
 
     @Test
