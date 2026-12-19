@@ -16,7 +16,7 @@
 -->
 # Apache Commons Secure XML Threat Model
 
-This is the threat model for the **1.0.x** release line.
+This is the threat model for the **1.1.x** release line.
 It is versioned with the library: a report against a released version is triaged against the model as it stood at that version, not at `HEAD`.
 A finding that breaks something listed under [What is in scope](#What_is_in_Scope) should be reported through the channel the [Security page](security.html) names;
 a finding that falls under [What is out of scope](#What_is_Out_of_Scope) will be closed citing this page.
@@ -28,10 +28,9 @@ see the [Security page](security.html) instead.
 
 This library is a helper for **safely creating JAXP factories**. Each `XxxFactory.newYyy()` method returns a
 new, secured factory whose parsers reject the common XML attacks (external entity / DTD resolution, XXE, SSRF through
-external references, and entity-expansion denial of service such as Billion Laughs). The exact guarantee each factory
-makes is documented in the Javadoc:
-
-https://commons.apache.org/index/commons-secure-xml/apidocs/org/apache/commons/xml/secure/package-summary.html
+external references, and entity-expansion denial of service such as Billion Laughs).
+The [Javadoc package summary](https://commons.apache.org/proper/commons-secure-xml/apidocs/org/apache/commons/xml/secure/package-summary.html)
+describes the guarantees each factory provides.
 
 The securing applies to the factory and to the parsers, readers, transformers, validators, schemas and XPath objects it produces.
 It governs what those objects read;
