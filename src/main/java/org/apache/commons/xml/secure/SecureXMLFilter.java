@@ -18,6 +18,7 @@
 package org.apache.commons.xml.secure;
 
 import java.io.IOException;
+import java.lang.invoke.MethodHandle;
 import java.util.Objects;
 
 import javax.xml.parsers.FactoryConfigurationError;
@@ -31,6 +32,8 @@ import javax.xml.transform.sax.SAXSource;
 import org.xml.sax.ContentHandler;
 import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
+import org.xml.sax.SAXNotRecognizedException;
+import org.xml.sax.SAXNotSupportedException;
 import org.xml.sax.SAXParseException;
 import org.xml.sax.XMLFilter;
 import org.xml.sax.XMLReader;
@@ -65,6 +68,99 @@ import org.xml.sax.helpers.XMLFilterImpl;
 final class SecureXMLFilter extends XMLFilterImpl implements EntityResolver2, ErrorListener {
 
     /**
+     * Routes transformed content and lexical events to separate handlers.
+     *
+     * <p>
+     * Apache Xalan and Saxon look for a {@link LexicalHandler} on the result's content handler even when the caller supplies a separate one through
+     * {@link SAXResult#setLexicalHandler(LexicalHandler)}. Present both interfaces on one object so these providers also honor the caller's choice.
+     * {@link XMLFilterImpl} forwards the content events except the XML declaration.
+     * </p>
+     */
+    static final class ResultHandler extends XMLFilterImpl implements LexicalHandler {
+
+        /**
+         * The XML declaration callback added in Java 14, or {@code null} on earlier runtimes.
+         */
+        private static final MethodHandle MH_declaration =
+                MethodHandleFactory.findVirtual(ContentHandler.class, "declaration", void.class, String.class, String.class, String.class);
+
+        private final LexicalHandler lexicalHandler;
+
+        /**
+         * Constructs a handler for the transformed output.
+         *
+         * @param contentHandler The recipient of content events.
+         * @param lexicalHandler The recipient of lexical events.
+         */
+        ResultHandler(final ContentHandler contentHandler, final LexicalHandler lexicalHandler) {
+            setContentHandler(contentHandler);
+            this.lexicalHandler = lexicalHandler;
+        }
+
+        @Override
+        public void comment(final char[] ch, final int start, final int length) throws SAXException {
+            lexicalHandler.comment(ch, start, length);
+        }
+
+        /**
+         * Forwards the XML declaration to the content handler. {@link XMLFilterImpl} inherits the empty default implementation of this callback.
+         * Compiling against Java 8 requires omitting {@code @Override} and calling the handler through a method handle.
+         *
+         * @param version The XML version.
+         * @param encoding The declared encoding.
+         * @param standalone The standalone declaration.
+         * @throws SAXException if the content handler rejects the declaration.
+         * @since 1.1.2
+         */
+        public void declaration(final String version, final String encoding, final String standalone) throws SAXException {
+            if (MH_declaration != null) {
+                try {
+                    MH_declaration.invokeExact(getContentHandler(), version, encoding, standalone);
+                } catch (final SAXException | RuntimeException | Error e) {
+                    throw e;
+                } catch (final Throwable e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        }
+
+        @Override
+        public void endCDATA() throws SAXException {
+            lexicalHandler.endCDATA();
+        }
+
+        @Override
+        public void endDTD() throws SAXException {
+            lexicalHandler.endDTD();
+        }
+
+        @Override
+        public void endEntity(final String name) throws SAXException {
+            lexicalHandler.endEntity(name);
+        }
+
+        @Override
+        public void startCDATA() throws SAXException {
+            lexicalHandler.startCDATA();
+        }
+
+        @Override
+        public void startDTD(final String name, final String publicId, final String systemId) throws SAXException {
+            lexicalHandler.startDTD(name, publicId, systemId);
+        }
+
+        @Override
+        public void startEntity(final String name) throws SAXException {
+            lexicalHandler.startEntity(name);
+        }
+    }
+
+    /**
+     * SAX property for the lexical handler that receives transformed output.
+     */
+    private static final String LEXICAL_HANDLER = "http://xml.org/sax/properties/lexical-handler";
+
+    /**
      * System ID of the {@link InputSource} substituted for a caller's {@code null} one in {@link #parse(InputSource)}; a URN, so nothing can fetch it.
      */
     static final String NO_INPUT_SYSTEM_ID = "urn:uuid:a47f732e-9111-42db-b648-5e24b7d663f3";
@@ -89,14 +185,14 @@ final class SecureXMLFilter extends XMLFilterImpl implements EntityResolver2, Er
     }
 
     /**
+     * Explicit output handler, independent of the handler the transformer installs on the parent to read the input.
+     */
+    private LexicalHandler lexicalHandler;
+
+    /**
      * Snapshot of the transformer's {@value SecureSAXParserFactory#OVERRIDE_DEFAULT_PARSER} outcome, carried onto the self-provisioned parent reader.
      */
     private final boolean overrideDefaultParser;
-
-    /**
-     * Where the transformation writes, rebuilt whenever the caller sets a ContentHandler; {@code null} until one is set.
-     */
-    private SAXResult result;
 
     private final Transformer transformer;
 
@@ -145,6 +241,11 @@ final class SecureXMLFilter extends XMLFilterImpl implements EntityResolver2, Er
         return FallbackIgnoreEntityResolver2.getExternalSubset(getEntityResolver(), name, baseURI);
     }
 
+    @Override
+    public Object getProperty(final String name) throws SAXNotRecognizedException, SAXNotSupportedException {
+        return LEXICAL_HANDLER.equals(name) ? lexicalHandler : super.getProperty(name);
+    }
+
     /**
      * Gets the Transformer this filter drives.
      *
@@ -155,6 +256,26 @@ final class SecureXMLFilter extends XMLFilterImpl implements EntityResolver2, Er
     }
 
     /**
+     * Builds the destination from the handlers registered for this parse. Without an explicit lexical handler, a content handler that implements
+     * {@link LexicalHandler} receives lexical events as described by {@link SAXResult#setLexicalHandler(LexicalHandler)}.
+     *
+     * @return The transformation result.
+     * @throws SAXException if no content handler is registered.
+     */
+    private SAXResult newResult() throws SAXException {
+        final ContentHandler content = getContentHandler();
+        if (content == null) {
+            throw new SAXException("No ContentHandler set on the XMLFilter to receive the transformation result");
+        }
+        final ContentHandler handler = lexicalHandler == null || lexicalHandler == content ? content : new ResultHandler(content, lexicalHandler);
+        final SAXResult result = new SAXResult(handler);
+        if (handler instanceof LexicalHandler) {
+            result.setLexicalHandler((LexicalHandler) handler);
+        }
+        return result;
+    }
+
+    /**
      * {@inheritDoc}
      *
      * @throws FactoryConfigurationError Thrown from a factory in case of a {@link java.util.ServiceConfigurationError service
@@ -162,9 +283,7 @@ final class SecureXMLFilter extends XMLFilterImpl implements EntityResolver2, Er
      */
     @Override
     public void parse(final InputSource input) throws SAXException, IOException {
-        if (result == null) {
-            throw new SAXException("No ContentHandler set on the XMLFilter to receive the transformation result");
-        }
+        final SAXResult result = newResult();
         if (getParent() == null) {
             setParent(SecureSAXParserFactory.newXMLReader(overrideDefaultParser));
         }
@@ -191,23 +310,6 @@ final class SecureXMLFilter extends XMLFilterImpl implements EntityResolver2, Er
     }
 
     /**
-     * Sets the content handler that receives the transformation result.
-     *
-     * <p>
-     * Builds the destination the transformation writes to, so a parse only has to run it. A handler that is also a {@link LexicalHandler} receives the
-     * result's comments and CDATA boundaries too, the way {@link javax.xml.transform.sax.SAXResult} expects them to be supplied.
-     * </p>
-     */
-    @Override
-    public void setContentHandler(final ContentHandler handler) {
-        super.setContentHandler(handler);
-        result = handler == null ? null : new SAXResult(handler);
-        if (handler instanceof LexicalHandler) {
-            result.setLexicalHandler((LexicalHandler) handler);
-        }
-    }
-
-    /**
      * Sets the parent reader that supplies the input to the transformation.
      *
      * <p>
@@ -224,6 +326,25 @@ final class SecureXMLFilter extends XMLFilterImpl implements EntityResolver2, Er
             parent.setEntityResolver(this);
             parent.setDTDHandler(this);
             parent.setErrorHandler(this);
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>
+     * Keep the output lexical handler on the filter. Forwarding it to the parent would register it for input events, where the transformer can replace it.
+     * </p>
+     */
+    @Override
+    public void setProperty(final String name, final Object value) throws SAXNotRecognizedException, SAXNotSupportedException {
+        if (LEXICAL_HANDLER.equals(name)) {
+            if (value != null && !(value instanceof LexicalHandler)) {
+                throw new SAXNotSupportedException(LEXICAL_HANDLER + " requires a LexicalHandler or null");
+            }
+            lexicalHandler = (LexicalHandler) value;
+        } else {
+            super.setProperty(name, value);
         }
     }
 

@@ -91,6 +91,13 @@ import org.xml.sax.XMLReader;
  * {@code newTemplatesHandler} and {@code newXMLFilter} methods produce objects carrying the same guarantees. Otherwise, the factory exposes only the
  * standard {@link TransformerFactory} API.
  * </p>
+ *
+ * <p>
+ * On an {@link XMLFilter} returned by {@code newXMLFilter}, the {@code http://xml.org/sax/properties/lexical-handler} property registers a
+ * {@link org.xml.sax.ext.LexicalHandler} for the transformed output. You can set it before installing a parent reader or content handler. An explicit
+ * handler takes precedence over a content handler that also implements {@code LexicalHandler}. Setting the property to {@code null} restores that fallback.
+ * </p>
+ *
  * <p>
  * Stylesheet compilation uses the {@link URIResolver} set when compilation starts, or when the {@link TemplatesHandler} is created for SAX input.
  * The resulting {@link Templates} retain that resolver and the parser selection for {@link Templates#newTransformer()},

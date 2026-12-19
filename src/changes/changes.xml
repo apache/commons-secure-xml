@@ -49,6 +49,7 @@ The <action> type attribute can be add, update, fix, or remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Preserve the URIResolver captured at stylesheet compilation or TemplatesHandler creation for includes, imports and runtime document() calls, including through TransformerHandler.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Honor changes to jdk.xml.overrideDefaultParser on a Validator when selecting the input parser and output serializer.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Reject null expressions and null or unsupported QName return types before the XPath and XPathExpression wrappers read an InputSource.</action>
+      <action type="fix" dev="ggregory" due-to="Gary Gregory">Forward comments and other lexical events in XMLFilter transformation results to a separately registered LexicalHandler.</action>
       <!-- ADD -->
       <!-- UPDATE -->
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump Apache Commons Parent from 107 to 108 (#127).</action>

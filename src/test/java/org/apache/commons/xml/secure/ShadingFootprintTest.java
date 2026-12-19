@@ -128,6 +128,7 @@ class ShadingFootprintTest {
             "SecureTransformerFactory$Wrapper",
             "SecureTransformerHandler",
             "SecureXMLFilter",
+            "SecureXMLFilter$ResultHandler",
             "SecureXMLReader",
             "StylesheetCompilation",
             "StylesheetCompilation$Scope",
