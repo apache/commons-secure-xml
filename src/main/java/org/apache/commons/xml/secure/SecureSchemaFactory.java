@@ -58,6 +58,11 @@ import org.xml.sax.SAXNotSupportedException;
  * reader retains its own entity resolver. Configure validation-time resolution separately on the validator or validator handler.
  * </p>
  * <p>
+ * When a {@link Validator} supports {@value SecureSAXParserFactory#OVERRIDE_DEFAULT_PARSER}, its current setting controls provider lookup for
+ * readers the library creates during validation and for the serializer used with a {@link javax.xml.transform.stream.StreamResult}.
+ * If the validator cannot report the feature, the library uses the setting captured when the schema was created.
+ * </p>
+ * <p>
  * When a secure DOM or SAX factory and a compiled schema use the same JDK or Apache Xerces implementation, the parser can use the schema's fixed
  * grammar pool directly. This preserves DOM ID and type information, normalized attribute values and validation of unparsed entity names. Calling
  * {@code getSchema()} on the factory or parser still returns the secure schema. Schemas that can load further grammars during parsing and schemas
@@ -110,7 +115,7 @@ public final class SecureSchemaFactory {
      *       through {@link SecureSAXParserFactory#secure(Source, boolean, EntityResolver)}.</li>
      *   <li>{@link SecureSchema} wraps every Validator/ValidatorHandler the inner Schema produces and re-installs the floor on each (blocking
      *       {@code xsi:schemaLocation} at validation time), since neither the JDK nor Xerces reliably propagates it through {@code Schema}.</li>
-     *   <li>{@link SecureValidator} rewrites the Source on every {@link Validator#validate(Source)} call.</li>
+     *   <li>{@link SecureValidator} supplies a secure reader for stream sources and SAX inputs without a reader during validation.</li>
      * </ol>
      *
      * <p>
