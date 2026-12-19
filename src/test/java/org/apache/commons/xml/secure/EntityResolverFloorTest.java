@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.net.URL;
+import java.util.stream.Stream;
 
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
@@ -45,6 +46,9 @@ import javax.xml.validation.SchemaFactory;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.w3c.dom.Document;
 import org.w3c.dom.bootstrap.DOMImplementationRegistry;
 import org.w3c.dom.ls.DOMImplementationLS;
@@ -132,6 +136,19 @@ class EntityResolverFloorTest {
     private static final URIResolver XSL_ALLOW_LIST = (href, base) ->
             href != null && href.endsWith("included.xsl") ? AttackTestSupport.resourceSource("included.xsl") : null;
 
+    private static InputSource documentWithDtd(final String baseURI, final String reference) {
+        final InputSource source = AttackTestSupport.inputSource("<!DOCTYPE root SYSTEM '" + reference + "'><root>&message;</root>");
+        source.setSystemId(baseURI);
+        return source;
+    }
+
+    private static EntityResolver dtdResolver(final String expected) {
+        return (publicId, systemId) -> {
+            assertEquals(expected, systemId);
+            return AttackTestSupport.inputSource("<!ENTITY message 'resolved'>");
+        };
+    }
+
     private static String entityPayload(final String entitySystemId) {
         return "<?xml version=\"1.0\"?>\n"
                 + "<!DOCTYPE root [\n  <!ENTITY xxe SYSTEM \"" + entitySystemId + "\">\n]>\n"
@@ -164,6 +181,24 @@ class EntityResolverFloorTest {
             input.setByteStream(new URL(systemId).openStream());
             return input;
         }, "Failed to build LSInput for " + systemId);
+    }
+
+    /**
+     * Supplies relative DTD references for which {@link java.net.URI#resolve(java.net.URI)} can lose part of the URL.
+     * Under <a href="https://www.rfc-editor.org/rfc/rfc3986.html#section-5.2.2">RFC 3986, section 5.2.2</a>, an empty reference keeps the document path
+     * and query, a query alone replaces just the query, and adjacent slashes preserve an empty path segment. For an opaque {@code jar:} base,
+     * the wrapper must resolve the reference within the archive.
+     *
+     * @return the document URI, DTD system literal and absolute system identifier expected by the resolver.
+     */
+    static Stream<Arguments> relativeDtds() {
+        final String document = "https://example.test/book/doc.xml?v=1";
+        return Stream.of(
+                Arguments.of(document, "", document),
+                Arguments.of(document, "?v=2", "https://example.test/book/doc.xml?v=2"),
+                Arguments.of(document, "a//info.dtd", "https://example.test/book/a//info.dtd"),
+                Arguments.of("jar:file:/lib/a.jar!/dir/doc.xml", "info.dtd", "jar:file:/lib/a.jar!/dir/info.dtd"),
+                Arguments.of("jar:file:/lib/a.jar!/docs/doc.xml", "../dir%201//info 2.dtd", "jar:file:/lib/a.jar!/dir%201//info%202.dtd"));
     }
 
     private static DocumentBuilder secureBuilder() throws Exception {
@@ -236,7 +271,7 @@ class EntityResolverFloorTest {
     }
 
     /**
-     * Checks that a plain {@link EntityResolver} receives the absolute JAR URL of a sibling DTD.
+     * Checks that the DOM builder passes the absolute DTD URL to a plain {@link EntityResolver} and uses the supplied DTD.
      *
      * <p>
      * When the system identifier is a URL, SAX requires it to be fully resolved before calling {@link EntityResolver#resolveEntity(String, String)}.
@@ -244,20 +279,19 @@ class EntityResolverFloorTest {
      * archive because {@link java.net.URI#resolve(java.net.URI)} leaves the reference unchanged for an opaque {@code jar:} base.
      * </p>
      *
+     * @param baseURI the document URI.
+     * @param reference the DTD system literal.
+     * @param expected the absolute DTD URL.
      * @throws Exception If parsing fails.
      */
-    @Test
+    @ParameterizedTest
     @Tag("dom")
-    void domResolvesRelativeJarDtd() throws Exception {
+    @MethodSource("relativeDtds")
+    void domResolvesRelativeDtd(final String baseURI, final String reference, final String expected) throws Exception {
         Assumptions.assumeTrue(AttackTestSupport.DOM_RESOLVES_INTERNAL_ENTITIES, "platform DOM does not resolve user-defined entities");
-        final InputSource source = AttackTestSupport.inputSource("<!DOCTYPE root SYSTEM 'info.dtd'><root>&message;</root>");
-        source.setSystemId("jar:file:/lib/a.jar!/dir/doc.xml");
         final DocumentBuilder builder = secureBuilder();
-        builder.setEntityResolver((publicId, systemId) -> {
-            assertEquals("jar:file:/lib/a.jar!/dir/info.dtd", systemId);
-            return AttackTestSupport.inputSource("<!ENTITY message 'resolved'>");
-        });
-        assertEquals("resolved", builder.parse(source).getDocumentElement().getTextContent());
+        builder.setEntityResolver(dtdResolver(expected));
+        assertEquals("resolved", builder.parse(documentWithDtd(baseURI, reference)).getDocumentElement().getTextContent());
     }
 
     @Test
@@ -311,7 +345,7 @@ class EntityResolverFloorTest {
     }
 
     /**
-     * Checks that a plain SAX resolver receives a DTD URL with spaces escaped exactly once.
+     * Checks that the SAX reader passes the absolute DTD URL to a plain {@link EntityResolver} and uses the supplied DTD.
      *
      * <p>
      * <a href="https://www.w3.org/TR/xml/#sec-external-ent">XML 1.0, section 4.2.2</a> permits spaces in system identifiers and calls for escaping as late as
@@ -323,20 +357,19 @@ class EntityResolverFloorTest {
      * {@code dir%201//info%202.dtd} for this DTD. The wrapper must preserve the existing {@code %20} and the empty path segment to identify the same JAR entry.
      * </p>
      *
+     * @param baseURI the document URI.
+     * @param reference the DTD system literal.
+     * @param expected the absolute DTD URL.
      * @throws Exception If parsing fails.
      */
-    @Test
+    @ParameterizedTest
     @Tag("sax")
-    void saxResolvesRelativeJarDtd() throws Exception {
+    @MethodSource("relativeDtds")
+    void saxResolvesRelativeDtd(final String baseURI, final String reference, final String expected) throws Exception {
         Assumptions.assumeFalse(AttackTestSupport.IS_ANDROID, "Android's Expat skips external DTDs");
-        final InputSource source = AttackTestSupport.inputSource("<!DOCTYPE root SYSTEM '../dir%201//info 2.dtd'><root>&message;</root>");
-        source.setSystemId("jar:file:/lib/a.jar!/docs/doc.xml");
         final XMLReader reader = secureXMLReader();
-        reader.setEntityResolver((publicId, systemId) -> {
-            assertEquals("jar:file:/lib/a.jar!/dir%201//info%202.dtd", systemId);
-            return AttackTestSupport.inputSource("<!ENTITY message 'resolved'>");
-        });
-        assertEquals("resolved", AttackTestSupport.captureCharacters(reader, source));
+        reader.setEntityResolver(dtdResolver(expected));
+        assertEquals("resolved", AttackTestSupport.captureCharacters(reader, documentWithDtd(baseURI, reference)));
     }
 
     @Test

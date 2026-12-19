@@ -23,6 +23,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.Objects;
 
 import org.xml.sax.EntityResolver;
 import org.xml.sax.InputSource;
@@ -79,7 +80,7 @@ final class FallbackIgnoreEntityResolver2 extends DefaultHandler2 {
                 return systemId;
             }
             if (!base.isOpaque()) {
-                return base.resolve(system).toString();
+                return resolveHierarchical(base, system);
             }
             if (!"jar".equalsIgnoreCase(base.getScheme())) {
                 return systemId;
@@ -91,7 +92,7 @@ final class FallbackIgnoreEntityResolver2 extends DefaultHandler2 {
             if (separator < 0 || !new URI(jar.substring(0, separator)).isAbsolute()) {
                 return systemId;
             }
-            return base.getScheme() + ":" + jar.substring(0, separator + 1) + resolveJarEntry(jar.substring(separator + 1), system.toString());
+            return base.getScheme() + ":" + jar.substring(0, separator + 1) + resolvePath(jar.substring(separator + 1), system.toString());
         } catch (final URISyntaxException e) {
             return systemId;
         }
@@ -112,26 +113,49 @@ final class FallbackIgnoreEntityResolver2 extends DefaultHandler2 {
     }
 
     /**
-     * Resolves a reference within a JAR, keeping parent directory references within the archive root.
+     * Resolves a relative reference against a hierarchical base under <a href="https://www.rfc-editor.org/rfc/rfc3986.html#section-5.2.2">RFC 3986,
+     * section 5.2.2</a>. {@link URI#resolve(URI)} can drop the last path segment for an empty or query-only reference and collapse adjacent slashes.
      *
-     * @param entry The raw entry name starting with a slash, including any query.
-     * @param reference The relative system identifier with spaces escaped.
-     * @return The resolved entry name with any query and fragment.
+     * @param base The absolute base URI.
+     * @param system The relative system identifier with spaces escaped.
+     * @return The absolute system identifier.
      */
-    private static String resolveJarEntry(final String entry, final String reference) {
+    private static String resolveHierarchical(final URI base, final URI system) {
+        final String reference = system.toString();
+        final boolean replacesAuthority = reference.startsWith("//");
+        final URI source = replacesAuthority ? system : base;
+        // Use raw components to preserve percent escapes. URI reports a null authority for both file:///dir and file:/dir.
+        final String raw = source.getRawSchemeSpecificPart();
+        final String authority = raw.startsWith("//") ? "//" + Objects.toString(source.getRawAuthority(), "") : "";
+        final String resolved = replacesAuthority ? resolvePath("", reference.substring(authority.length()))
+                : resolvePath(raw.substring(authority.length()), reference);
+        // Removing dot segments can expose a leading double slash. Keep it in the path instead of introducing a host.
+        final String prefix = authority.isEmpty() && resolved.startsWith("//") ? "/." : authority;
+        return base.getScheme() + ":" + prefix + resolved;
+    }
+
+    /**
+     * Resolves a path within a hierarchical URI or a JAR, keeping parent directory references within the root.
+     *
+     * @param basePath The raw absolute path, possibly empty, including any query.
+     * @param reference The reference after any scheme and authority, with spaces escaped.
+     * @return The resolved path with any query and fragment.
+     */
+    private static String resolvePath(final String basePath, final String reference) {
         if (reference.isEmpty() || reference.startsWith("#")) {
-            return entry + reference;
+            return basePath + reference;
         }
-        final int query = entry.indexOf('?');
-        final String base = query < 0 ? entry : entry.substring(0, query);
+        final int query = basePath.indexOf('?');
+        final String base = query < 0 ? basePath : basePath.substring(0, query);
         if (reference.startsWith("?")) {
             return base + reference;
         }
-        final String target = reference.startsWith("/") ? reference : base.substring(0, base.lastIndexOf('/') + 1) + reference;
+        final String directory = base.isEmpty() ? "/" : base.substring(0, base.lastIndexOf('/') + 1);
+        final String target = reference.startsWith("/") ? reference : directory + reference;
         if (!target.contains("/.")) {
             return target;
         }
-        // URI.normalize collapses adjacent slashes, but a JAR can contain both dir//info.dtd and dir/info.dtd.
+        // URI.normalize collapses adjacent slashes, but dir//info.dtd and dir/info.dtd can identify different resources.
         final String path = target.split("[?#]", 2)[0];
         final Deque<String> segments = new ArrayDeque<>();
         for (final String segment : path.substring(1).split("/", -1)) {

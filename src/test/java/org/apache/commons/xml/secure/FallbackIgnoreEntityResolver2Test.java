@@ -99,6 +99,12 @@ class FallbackIgnoreEntityResolver2Test {
      * </p>
      *
      * <p>
+     * With a hierarchical base, {@link java.net.URI#resolve(java.net.URI)} can drop the document name for an empty or query-only reference and
+     * collapse adjacent slashes. Check that the wrapper preserves empty path segments and removes dot segments only from the path, leaving
+     * percent escapes, queries and fragments intact.
+     * </p>
+     *
+     * <p>
      * Without a base URI, both callback signatures must still escape spaces in absolute system identifiers and preserve existing escapes.
      * Direct calls also exercise malformed URIs and {@code #part} to check defensive handling. XML forbids fragments in system identifiers.
      * </p>
@@ -136,6 +142,25 @@ class FallbackIgnoreEntityResolver2Test {
         "jar:file:/lib/a.jar!/doc.xml, https://example.test/a b.dtd, https://example.test/a%20b.dtd",
         "jar:file:/lib/a.jar!/doc.xml, jar:file:/lib/b.jar!/info.dtd, jar:file:/lib/b.jar!/info.dtd",
         "file:/my dir/doc.xml, my info.dtd, file:/my%20dir/my%20info.dtd",
+        "file:///my%20dir/doc.xml, a//info.dtd, file:///my%20dir/a//info.dtd",
+        "file:/doc.xml, .//server/info.dtd, file:/.//server/info.dtd",
+        "https://example.test/book/doc.xml?v=1, '', https://example.test/book/doc.xml?v=1",
+        "https://example.test/book/doc.xml?v=1, ?v=2, https://example.test/book/doc.xml?v=2",
+        "https://example.test/book/doc.xml?v=1, ?, https://example.test/book/doc.xml?",
+        "https://example.test/book/doc.xml?v=1, a//info.dtd, https://example.test/book/a//info.dtd",
+        "https://example.test/book/doc.xml?q=a/b#old, #new, https://example.test/book/doc.xml?q=a/b#new",
+        "https://example.test/book/doc.xml?q=a/b#old, '', https://example.test/book/doc.xml?q=a/b",
+        "https://example.test/book/doc.xml?v=1, ?q=a/../b#part, https://example.test/book/doc.xml?q=a/../b#part",
+        "https://example.test/book//doc.xml, ./a/../info.dtd, https://example.test/book//info.dtd",
+        "https://example.test/book/doc.xml, a//../info.dtd, https://example.test/book/a/info.dtd",
+        "https://example.test/book/doc.xml, ../../../info.dtd, https://example.test/info.dtd",
+        "https://example.test/book/doc.xml, /a//b/.., https://example.test/a//",
+        "https://example.test/%2F/doc.xml, %2e%2e/a%20b.dtd, https://example.test/%2F/%2e%2e/a%20b.dtd",
+        "https://example.test, info.dtd, https://example.test/info.dtd",
+        "https://example.test?v=1, ?v=2, https://example.test?v=2",
+        "https://example.test/book/doc.xml?v=1, //other.test?q=2, https://other.test?q=2",
+        "https://example.test/book/doc.xml, //other.test:8443/a/../b//info.dtd, https://other.test:8443/b//info.dtd",
+        "https://user%40name@[::1]:8443/a/doc.xml, b//info.dtd, https://user%40name@[::1]:8443/a/b//info.dtd",
         "https://example.test/dir/doc.xml, ../a%20b c.dtd, https://example.test/a%20b%20c.dtd",
         "jar:file:/lib/a.jar, info.dtd, info.dtd",
         "jar:relative.jar!/dir/doc.xml, info.dtd, info.dtd",
