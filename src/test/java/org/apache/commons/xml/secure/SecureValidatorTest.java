@@ -18,12 +18,14 @@
 package org.apache.commons.xml.secure;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -33,7 +35,11 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
+import java.util.stream.Stream;
 
 import javax.xml.XMLConstants;
 import javax.xml.transform.ErrorListener;
@@ -44,6 +50,9 @@ import javax.xml.transform.Transformer;
 import javax.xml.transform.TransformerConfigurationException;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.URIResolver;
+import javax.xml.transform.dom.DOMSource;
+import javax.xml.transform.sax.SAXResult;
+import javax.xml.transform.sax.SAXSource;
 import javax.xml.transform.sax.SAXTransformerFactory;
 import javax.xml.transform.sax.TemplatesHandler;
 import javax.xml.transform.sax.TransformerHandler;
@@ -55,6 +64,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.w3c.dom.ls.LSResourceResolver;
@@ -251,7 +262,7 @@ class SecureValidatorTest {
         }
     }
 
-    private static final class PropertyValidator extends Validator {
+    private static class PropertyValidator extends Validator {
 
         private final Validator delegate;
 
@@ -351,6 +362,15 @@ class SecureValidatorTest {
         public void setSystemId(final String systemId) {
             fail("Unexpected call to setSystemId(String)");
         }
+    }
+
+    /**
+     * Supplies sources that the validator passes through without creating an XML reader.
+     *
+     * @return A DOM, an empty SAX source and a SAX source with its own reader.
+     */
+    private static Stream<Source> unmodifiedSources() {
+        return Stream.of(new DOMSource(), new SAXSource(), new SAXSource(SecureSAXParserFactory.newNSXMLReader(), new InputSource()));
     }
 
     /**
@@ -476,5 +496,71 @@ class SecureValidatorTest {
         serializer.endElement("", "root", "root");
         serializer.endDocument();
         assertTrue(writer.toString().contains("<root"));
+    }
+
+    /**
+     * Checks that passing a source directly to the validator leaves the source intact and avoids a parser feature query.
+     * Providers such as Apache Xerces throw an exception on every query for the unsupported feature.
+     *
+     * @param source The source to pass through unchanged.
+     * @throws Exception If the validator cannot be created or validation fails.
+     */
+    @ParameterizedTest
+    @MethodSource("unmodifiedSources")
+    void skipsParserSelectionForUnmodifiedSources(final Source source) throws Exception {
+        final List<Source> received = new ArrayList<>();
+        final Validator delegate = new PropertyValidator() {
+            @Override
+            public boolean getFeature(final String name) {
+                return fail("Unexpected feature query for " + name);
+            }
+
+            @Override
+            public void validate(final Source actual, final Result result) {
+                received.add(actual);
+            }
+        };
+        new SecureValidator(delegate, false).validate(source);
+        assertEquals(1, received.size());
+        assertSame(source, received.get(0));
+    }
+
+    /**
+     * Checks that a validator that cannot report its parser selection uses the schema's setting for validation. The wrapper must still expose
+     * the provider's exception to callers that request the feature explicitly.
+     *
+     * @param recognized Whether the validator recognizes the feature but cannot report its value.
+     * @param pluggable Whether the schema selected provider discovery.
+     * @throws Exception If the reader cannot be created or validation fails.
+     */
+    @ParameterizedTest
+    @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+    void usesSchemaParserSelectionWhenFeatureIsUnavailable(final boolean recognized, final boolean pluggable) throws Exception {
+        assumeFalse(AttackTestSupport.IS_ANDROID && !pluggable, "Android has no JDK serializer");
+        final String feature = SecureSAXParserFactory.OVERRIDE_DEFAULT_PARSER;
+        final List<String> queries = new ArrayList<>();
+        final Validator delegate = new PropertyValidator() {
+            @Override
+            public boolean getFeature(final String name) throws SAXNotRecognizedException, SAXNotSupportedException {
+                queries.add(name);
+                if (recognized) {
+                    throw new SAXNotSupportedException(name);
+                }
+                throw new SAXNotRecognizedException(name);
+            }
+
+            @Override
+            public void validate(final Source source, final Result result) {
+                final SecureXMLReader reader = assertInstanceOf(SecureXMLReader.class, assertInstanceOf(SAXSource.class, source).getXMLReader());
+                final SecureXMLReader expected = (SecureXMLReader) SecureSAXParserFactory.newXMLReader(pluggable);
+                assertEquals(expected.getDelegate().getClass(), reader.getDelegate().getClass());
+                assertInstanceOf(SAXResult.class, result);
+            }
+        };
+        final Validator validator = new SecureValidator(delegate, pluggable);
+        validator.validate(AttackTestSupport.streamSource("<root/>"), new StreamResult(new StringWriter()));
+        assertEquals(Collections.singletonList(feature), queries);
+        final Class<? extends SAXException> expected = recognized ? SAXNotSupportedException.class : SAXNotRecognizedException.class;
+        assertThrows(expected, () -> validator.getFeature(feature));
     }
 }

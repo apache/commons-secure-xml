@@ -46,10 +46,12 @@ import org.xml.sax.SAXNotRecognizedException;
 import org.xml.sax.SAXNotSupportedException;
 
 /**
- * {@link Validator} wrapper that rewrites the Source on every {@link Validator#validate(Source)} and {@link Validator#validate(Source, Result)} call through
- * {@link SecureSAXParserFactory#secure(Source, boolean)} before delegating, and keeps an ignore-all {@link LSResourceResolver} floor so
- * {@code xsi:schemaLocation} is not resolved at validation time. {@link #reset()} re-establishes the bare ignore-all floor, matching the just-constructed
- * state.
+ * {@link Validator} wrapper that supplies a secure reader for stream sources and SAX inputs without a reader.
+ *
+ * <p>
+ * The {@link LSResourceResolver} ignores schema locations that the caller's resolver leaves unresolved. {@link #reset()} restores the initial
+ * ignore-all resolver.
+ * </p>
  */
 final class SecureValidator extends Validator {
 
@@ -118,21 +120,20 @@ final class SecureValidator extends Validator {
     private final FallbackIgnoreLSResourceResolver floor = new FallbackIgnoreLSResourceResolver(null);
 
     /**
-     * Snapshot of the factory's {@value SecureSAXParserFactory#OVERRIDE_DEFAULT_PARSER} outcome at creation, just as the JDK copies the feature onto its
-     * validators.
+     * Parser selection captured by the schema for validators that cannot report {@value SecureSAXParserFactory#OVERRIDE_DEFAULT_PARSER}.
      */
-    private final boolean overrideDefaultParser;
+    private final boolean schemaOverrideDefaultParser;
 
     /**
      * Constructs a new instance.
      *
-     * @param delegate         The delegate to wrap; must not be {@code null}.
-     * @param overrideDefaultParser whether the source rewrites should use the pluggable parser lookup instead of the platform's built-in parser.
+     * @param delegate The delegate to wrap. Must not be {@code null}.
+     * @param schemaOverrideDefaultParser Whether the schema uses provider discovery for its parsers.
      * @throws NullPointerException Thrown if {@code delegate} is {@code null}.
      */
-    SecureValidator(final Validator delegate, final boolean overrideDefaultParser) {
+    SecureValidator(final Validator delegate, final boolean schemaOverrideDefaultParser) {
         this.delegate = Objects.requireNonNull(delegate, "delegate");
-        this.overrideDefaultParser = overrideDefaultParser;
+        this.schemaOverrideDefaultParser = schemaOverrideDefaultParser;
         // Block xsi:schemaLocation resolution; neither the JDK nor Xerces reliably propagates the factory's resolver to its Validators. The floor is a
         // non-removable lower bound: a caller opts specific lookups in by setting their own resolver, but cannot drop the ignore-all block.
         delegate.setResourceResolver(floor);
@@ -156,6 +157,19 @@ final class SecureValidator extends Validator {
     @Override
     public LSResourceResolver getResourceResolver() {
         return floor.getDelegate();
+    }
+
+    /**
+     * Gets the validator's current parser selection, including changes made by {@link #setFeature(String, boolean)} or {@link #reset()}.
+     *
+     * @return Whether to use provider discovery for the reader and serializer.
+     */
+    private boolean overrideDefaultParser() {
+        try {
+            return delegate.getFeature(SecureSAXParserFactory.OVERRIDE_DEFAULT_PARSER);
+        } catch (final SAXNotRecognizedException | SAXNotSupportedException e) {
+            return schemaOverrideDefaultParser;
+        }
     }
 
     @Override
@@ -192,8 +206,13 @@ final class SecureValidator extends Validator {
      * <p>
      * {@link Validator#validate(Source)} calls this method with a {@code null} result, so this override covers both validation entry points.
      * Passing a {@link StreamSource} directly to the delegate would let it choose the parser for the instance document.
-     * {@link SecureSAXParserFactory#secure(Source, boolean)} wraps the stream in a {@link SAXSource} with a secure XML reader to enforce the library's
-     * limits on entity expansion and external access. It also supplies a secure reader for a SAX source that lacks one.
+     * {@link SecureSAXParserFactory} wraps the stream in a {@link SAXSource} with a secure XML reader to enforce the library's limits on entity
+     * expansion and external access. It also supplies a reader for a {@link SAXSource} that has an {@link InputSource} but no reader.
+     * </p>
+     *
+     * <p>
+     * The wrapper queries {@value SecureSAXParserFactory#OVERRIDE_DEFAULT_PARSER} only when it needs to create a reader. A caller-supplied reader,
+     * a DOM source or a StAX source passes through unchanged. For stream output, the same feature value selects both the reader and the serializer.
      * </p>
      *
      * <p>
@@ -211,13 +230,15 @@ final class SecureValidator extends Validator {
     @Override
     public void validate(final Source source, final Result result) throws SAXException, IOException {
         if (!(source instanceof StreamSource) || result == null) {
-            delegate.validate(SecureSAXParserFactory.secure(source, overrideDefaultParser), result);
+            delegate.validate(SecureSAXParserFactory.secure(source, this::overrideDefaultParser, null), result);
             return;
         }
         // Check the original pair. The rewrite to SAXSource would otherwise make a SAXResult appear valid.
         if (!(result instanceof StreamResult)) {
             throw new IllegalArgumentException("StreamSource requires a StreamResult or null, got " + result.getClass().getName());
         }
+        // Read the feature once so the input reader and output serializer use the same selection throughout this validation.
+        final boolean overrideDefaultParser = overrideDefaultParser();
         final Source secured = SecureSAXParserFactory.secure(source, overrideDefaultParser);
         final TransformerFactory factory = overrideDefaultParser ? TransformerFactory.newInstance() : TransformerFactories.newDefaultInstance();
         final StreamResult supplied = callerDestination((StreamResult) result);

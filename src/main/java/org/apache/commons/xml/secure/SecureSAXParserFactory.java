@@ -19,6 +19,7 @@ package org.apache.commons.xml.secure;
 
 import java.lang.invoke.MethodHandle;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 
 import javax.xml.XMLConstants;
 import javax.xml.parsers.FactoryConfigurationError;
@@ -477,12 +478,24 @@ public final class SecureSAXParserFactory {
      * @return A secure source.
      */
     static Source secure(final Source source, final boolean overrideDefaultParser, final EntityResolver resolver) {
+        return secure(source, () -> overrideDefaultParser, resolver);
+    }
+
+    /**
+     * Queries the parser selection only if the source needs a new reader. A validator may throw when asked for an unsupported feature.
+     *
+     * @param source The source to secure.
+     * @param overrideDefaultParser Supplies the current parser selection.
+     * @param resolver The resolver for a newly created reader, or {@code null} for the fallback alone.
+     * @return The source with a secure reader, or the original source if no reader is needed.
+     */
+    static Source secure(final Source source, final BooleanSupplier overrideDefaultParser, final EntityResolver resolver) {
         if (source instanceof StreamSource || source instanceof SAXSource && ((SAXSource) source).getXMLReader() == null) {
             final InputSource inputSource = SAXSource.sourceToInputSource(source);
             if (inputSource == null) {
                 return source;
             }
-            final XMLReader reader = newXMLReader(overrideDefaultParser);
+            final XMLReader reader = newXMLReader(overrideDefaultParser.getAsBoolean());
             if (resolver != null) {
                 reader.setEntityResolver(resolver);
             }

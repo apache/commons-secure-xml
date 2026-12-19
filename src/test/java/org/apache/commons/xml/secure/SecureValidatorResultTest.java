@@ -40,16 +40,21 @@ import java.io.StringReader;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.net.URI;
+import java.net.URL;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Enumeration;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import javax.xml.XMLConstants;
+import javax.xml.parsers.SAXParserFactory;
 import javax.xml.stream.XMLOutputFactory;
 import javax.xml.stream.XMLStreamReader;
 import javax.xml.stream.XMLStreamWriter;
@@ -70,11 +75,13 @@ import javax.xml.validation.Validator;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledInNativeImage;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
@@ -230,6 +237,40 @@ class SecureValidatorResultTest {
     private static void assertFileOutput(final Path file, final String systemId) throws Exception {
         newValidator().validate(streamSource(XML), new StreamResult(systemId));
         assertAugmented(new InputSource(file.toUri().toString()));
+    }
+
+    /**
+     * Records which factories the validator looks up through the thread context class loader.
+     *
+     * @param validator The validator under test.
+     * @param source A stream source or a SAX source without a reader.
+     * @param result The matching destination, or {@code null} to exercise {@link Validator#validate(Source)}.
+     * @param pluggable Whether the validator should use provider discovery.
+     * @throws Exception If validation fails.
+     */
+    private static void assertProviderSelection(final Validator validator, final Source source, final Result result, final boolean pluggable) throws Exception {
+        final Set<String> lookups = new HashSet<>();
+        final Thread thread = Thread.currentThread();
+        final ClassLoader original = thread.getContextClassLoader();
+        thread.setContextClassLoader(new ClassLoader(original) {
+            @Override
+            public Enumeration<URL> getResources(final String name) throws IOException {
+                lookups.add(name);
+                return super.getResources(name);
+            }
+        });
+        try {
+            if (result == null) {
+                validator.validate(source);
+            } else {
+                validator.validate(source, result);
+            }
+        } finally {
+            thread.setContextClassLoader(original);
+        }
+        assertEquals(pluggable, lookups.contains("META-INF/services/" + SAXParserFactory.class.getName()), "SAX parser lookup");
+        assertEquals(pluggable && result instanceof StreamResult, lookups.contains("META-INF/services/" + TransformerFactory.class.getName()),
+                "Serializer lookup");
     }
 
     /**
@@ -939,6 +980,54 @@ class SecureValidatorResultTest {
         final Validator validator = newValidator();
         validator.validate(streamSource(xml));
         assertThrows(SAXException.class, () -> validator.validate(streamSource(xml), new StreamResult(new StringWriter())));
+    }
+
+    /**
+     * Checks that changing and resetting the parser selection on a reused validator affects both validation entry points and the serializer for stream output.
+     *
+     * <p>
+     * Validate before changing the feature to detect a validator that caches its first selection until reset. Observe service discovery because the
+     * platform and pluggable lookups can return the same implementation. The context loader delegates every request so validation uses real providers.
+     * </p>
+     *
+     * @param pair The input and matching output type.
+     * @param initial The feature value captured by the schema.
+     * @throws Exception If configuring the validator, validating or reparsing fails.
+     */
+    @ParameterizedTest
+    @CsvSource({"STREAM, false", "STREAM, true", "SAX, false", "SAX, true"})
+    @DisabledInNativeImage
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void respectsValidatorProviderSelection(final SourceResultPair pair, final boolean initial) throws Exception {
+        assumeFalse(AttackTestSupport.IS_ANDROID);
+        assumeTrue(System.getProperty(SAXParserFactory.class.getName()) == null && System.getProperty(TransformerFactory.class.getName()) == null,
+                "Explicit provider properties bypass service discovery");
+        final String feature = SecureSAXParserFactory.OVERRIDE_DEFAULT_PARSER;
+        final SchemaFactory factory = SecureSchemaFactory.newDefaultInstance();
+        try {
+            factory.setFeature(feature, initial);
+        } catch (final SAXNotRecognizedException | SAXNotSupportedException e) {
+            abort("The JDK schema factory does not support " + feature);
+        }
+        final Validator validator = factory.newSchema(streamSource(SCHEMA)).newValidator();
+        assertProviderSelection(validator, pair.source.get(), pair.result.get(), initial);
+        try {
+            validator.setFeature(feature, !initial);
+        } catch (final SAXNotRecognizedException | SAXNotSupportedException e) {
+            abort("The JDK validator does not support " + feature);
+        }
+        assertEquals(!initial, validator.getFeature(feature));
+        assertProviderSelection(validator, pair.source.get(), null, !initial);
+        final Result result = pair.result.get();
+        assertProviderSelection(validator, pair.source.get(), result, !initial);
+        if (result instanceof StreamResult) {
+            assertAugmented(inputSource(((StreamResult) result).getWriter().toString()));
+        }
+        validator.reset();
+        assertEquals(initial, validator.getFeature(feature));
+        // After a feature change, reset() can leave the JDK validator's XMLSecurityPropertyManager null. Re-enable secure processing before reuse.
+        validator.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+        assertProviderSelection(validator, pair.source.get(), pair.result.get(), initial);
     }
 
     /**

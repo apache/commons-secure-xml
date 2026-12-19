@@ -28,10 +28,13 @@ import org.xml.sax.SAXNotRecognizedException;
 import org.xml.sax.SAXNotSupportedException;
 
 /**
- * {@link Schema} wrapper that secures every {@link Validator} and {@link ValidatorHandler} the inner Schema produces: each {@link Validator} is wrapped in
- * {@link SecureValidator} (which rewrites the Source through {@link SecureSAXParserFactory#secure(javax.xml.transform.Source, boolean)} and installs the
- * resolver floor), and each {@link ValidatorHandler} is wrapped in a {@link SecureValidatorHandler} that keeps the same ignore-all resolver floor so
- * {@code xsi:schemaLocation} is not resolved during SAX-driven validation.
+ * {@link Schema} wrapper that returns a {@link SecureValidator} from {@link #newValidator()} and a {@link SecureValidatorHandler} from
+ * {@link #newValidatorHandler()}.
+ *
+ * <p>
+ * Both wrappers ignore schema locations that the caller's resolver leaves unresolved. The validator also supplies a secure reader when needed
+ * and inherits the schema's parser selection if the provider cannot report its own.
+ * </p>
  */
 final class SecureSchema extends ParserSchema {
 
@@ -78,7 +81,7 @@ final class SecureSchema extends ParserSchema {
     private final String parserPackage;
 
     /**
-     * Snapshot of the factory's {@value SecureSAXParserFactory#OVERRIDE_DEFAULT_PARSER} outcome, carried onto every produced Validator.
+     * Factory setting used when a validator cannot report {@value SecureSAXParserFactory#OVERRIDE_DEFAULT_PARSER}.
      */
     final boolean overrideDefaultParser;
 
@@ -86,7 +89,7 @@ final class SecureSchema extends ParserSchema {
      * Captures the parser compatibility of a schema at compilation time.
      *
      * @param delegate the compiled schema.
-     * @param overrideDefaultParser whether validators should use the pluggable parser lookup.
+     * @param overrideDefaultParser whether validators should use provider discovery when the feature is unavailable.
      * @param factory the compiling factory, or {@code null} for a schema created without sources.
      * @throws NullPointerException if {@code delegate} is {@code null}.
      */

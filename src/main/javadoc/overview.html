@@ -285,6 +285,12 @@ SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
         <li>Saxon selects its parsers through its own configuration.</li>
       </ul>
       <p>Whichever parser is selected, it is secured.</p>
+      <p>
+        On validators that support <code>jdk.xml.overrideDefaultParser</code>, you can change the setting with
+        <code>Validator.setFeature</code> between validations. Each validation uses the current setting to select the reader for a
+        <code>StreamSource</code> or a <code>SAXSource</code> without a reader, and the serializer for a <code>StreamResult</code>.
+        If the validator cannot report the feature, the library uses the schema's original setting.
+      </p>
     </section>
     <section id="factory-methods">
       <h2>Factory Methods</h2>
