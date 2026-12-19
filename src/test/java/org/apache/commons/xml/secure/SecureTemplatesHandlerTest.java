@@ -17,10 +17,12 @@
 
 package org.apache.commons.xml.secure;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.StringReader;
 import java.util.ArrayList;
@@ -28,6 +30,7 @@ import java.util.List;
 
 import javax.xml.transform.Templates;
 import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.sax.TemplatesHandler;
 import javax.xml.transform.stream.StreamSource;
 
@@ -40,7 +43,7 @@ import org.xml.sax.helpers.DefaultHandler;
 @Tag("trax")
 class SecureTemplatesHandlerTest {
 
-    private static final class RecordingHandler extends DefaultHandler implements TemplatesHandler {
+    private static class RecordingHandler extends DefaultHandler implements TemplatesHandler {
 
         final List<String> calls = new ArrayList<>();
 
@@ -125,7 +128,7 @@ class SecureTemplatesHandlerTest {
         final RecordingHandler delegate = new RecordingHandler();
         delegate.templates = TransformerFactory.newInstance()
                 .newTemplates(new StreamSource(new StringReader("<xsl:stylesheet version='1.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'/>")));
-        final SecureTemplatesHandler handler = new SecureTemplatesHandler(delegate, null, null, false);
+        final SecureTemplatesHandler handler = new SecureTemplatesHandler(delegate, new StylesheetCompilation(new ThreadLocal<>(), null, null, false));
         final char[] chars = { 'x', 'y' };
         handler.characters(chars, 1, 1);
         handler.endDocument();
@@ -144,10 +147,44 @@ class SecureTemplatesHandlerTest {
         assertEquals(12, delegate.calls.size());
     }
 
+    /**
+     * Checks that interleaved SAX callbacks select their own resolvers and that an interrupted compilation restores the enclosing handler
+     * and then the factory. Neither handler receives an endDocument event after the failure.
+     *
+     * @throws Exception If resolving the test references fails.
+     */
+    @Test
+    void nestedHandlerFailureRestoresBothResolvers() throws Exception {
+        final ThreadLocal<FallbackIgnoreURIResolver> active = new ThreadLocal<>();
+        final DOMSource current = new DOMSource();
+        final DOMSource outer = new DOMSource();
+        final DOMSource inner = new DOMSource();
+        final FallbackIgnoreURIResolver installed = new FallbackIgnoreURIResolver((href, base) -> current, null, () -> false, active);
+        final IllegalStateException failure = new IllegalStateException("stop");
+        final TemplatesHandler nested = new SecureTemplatesHandler(new RecordingHandler() {
+            @Override
+            public void startDocument() {
+                assertSame(inner, assertDoesNotThrow(() -> installed.resolve("inner.xsl", null)));
+                throw failure;
+            }
+        }, new StylesheetCompilation(active, (href, base) -> inner, null, false));
+        final TemplatesHandler handler = new SecureTemplatesHandler(new RecordingHandler() {
+            @Override
+            public void startDocument() {
+                assertSame(outer, assertDoesNotThrow(() -> installed.resolve("outer.xsl", null)));
+                assertSame(failure, assertThrows(IllegalStateException.class, nested::startDocument));
+                assertSame(outer, assertDoesNotThrow(() -> installed.resolve("outer.xsl", null)));
+                throw failure;
+            }
+        }, new StylesheetCompilation(active, (href, base) -> outer, null, false));
+        assertSame(failure, assertThrows(IllegalStateException.class, handler::startDocument));
+        assertSame(current, installed.resolve("after.xsl", null));
+    }
+
     @Test
     void preservesNullTemplates() {
         final RecordingHandler delegate = new RecordingHandler();
-        assertNull(new SecureTemplatesHandler(delegate, null, null, false).getTemplates());
+        assertNull(new SecureTemplatesHandler(delegate, new StylesheetCompilation(new ThreadLocal<>(), null, null, false)).getTemplates());
         assertSame(null, delegate.templates);
     }
 }

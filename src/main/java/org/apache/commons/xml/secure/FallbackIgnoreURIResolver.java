@@ -87,6 +87,11 @@ final class FallbackIgnoreURIResolver implements URIResolver {
     private URIResolver delegate;
 
     /**
+     * Resolver for the stylesheet currently being compiled on this thread, or {@code null} for resolvers installed outside a factory.
+     */
+    private final ThreadLocal<FallbackIgnoreURIResolver> compilation;
+
+    /**
      * Produces the empty {@link Source} returned for an unresolved reference.
      */
     private final Supplier<Source> emptySource;
@@ -112,6 +117,20 @@ final class FallbackIgnoreURIResolver implements URIResolver {
      * resolution.
      */
     FallbackIgnoreURIResolver(final URIResolver delegate, final Supplier<Source> emptySource, final BooleanSupplier overrideDefaultParser) {
+        this(delegate, emptySource, overrideDefaultParser, null);
+    }
+
+    /**
+     * Constructs the resolver installed on a factory shared by multiple stylesheet handlers.
+     *
+     * @param delegate The initial resolver, or {@code null}.
+     * @param emptySource The supplier of empty sources, or {@code null} for an empty DOM.
+     * @param overrideDefaultParser Whether to use the configured parser provider.
+     * @param compilation The active compilation resolver for this factory, or {@code null} outside a factory.
+     */
+    FallbackIgnoreURIResolver(final URIResolver delegate, final Supplier<Source> emptySource, final BooleanSupplier overrideDefaultParser,
+            final ThreadLocal<FallbackIgnoreURIResolver> compilation) {
+        this.compilation = compilation;
         this.delegate = delegate;
         this.emptySource = emptySource != null ? emptySource : () -> newEmptyDOMSource(overrideDefaultParser.getAsBoolean());
         this.overrideDefaultParser = overrideDefaultParser;
@@ -134,6 +153,16 @@ final class FallbackIgnoreURIResolver implements URIResolver {
      */
     @Override
     public Source resolve(final String href, final String base) throws TransformerException {
+        final FallbackIgnoreURIResolver snapshot = compilation == null ? null : compilation.get();
+        if (snapshot != null) {
+            // The caller's resolver can start a separate compilation or associated-stylesheet scan on the same factory.
+            compilation.remove();
+            try {
+                return snapshot.resolveSource(href, base);
+            } finally {
+                compilation.set(snapshot);
+            }
+        }
         if (associatedSourceRecorder == null) {
             return resolveSource(href, base);
         }

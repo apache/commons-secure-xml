@@ -28,6 +28,8 @@ import java.io.StringWriter;
 
 import javax.xml.transform.Transformer;
 import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.sax.SAXTransformerFactory;
+import javax.xml.transform.sax.TemplatesHandler;
 import javax.xml.transform.stream.StreamResult;
 import javax.xml.validation.SchemaFactory;
 import javax.xml.xpath.XPathFactory;
@@ -35,6 +37,8 @@ import javax.xml.xpath.XPathFactory;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledInNativeImage;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.xml.sax.XMLReader;
 
 /**
@@ -119,6 +123,32 @@ class OverrideDefaultParserTest {
             // The two families genuinely differ only where a third-party parser wins the lookup (the test-jdk-xerces execution).
             assertNotEquals(pinned.getClass(), pluggable.getClass());
         }
+    }
+
+    /**
+     * Checks that both ways of creating a transformer from SAX-compiled templates retain the parser selection in effect at handler creation.
+     * Changing the factory before feeding the stylesheet must only affect subsequent compilations.
+     *
+     * @param initial The parser selection when creating the templates handler.
+     * @throws Exception If compilation or transformer creation fails.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisabledInNativeImage // The JDK's XSLTC loads a generated class when the templates create a transformer.
+    void templatesHandlerRetainsParserSelection(final boolean initial) throws Exception {
+        assumeFalse(AttackTestSupport.IS_ANDROID);
+        assumeFeatureSupported();
+        final SAXTransformerFactory factory = (SAXTransformerFactory) SecureTransformerFactory.newDefaultInstance();
+        factory.setFeature(FEATURE, initial);
+        final TemplatesHandler handler = factory.newTemplatesHandler();
+        factory.setFeature(FEATURE, !initial);
+        SaxSurfaceTestSupport.feed(handler, AttackTestSupport.inputSource(AttackTestSupport.xsltBody("probe")));
+        final SecureTemplates templates = (SecureTemplates) handler.getTemplates();
+        assertEquals(initial, templates.overrideDefaultParser);
+        assertEquals(initial, ((SecureTransformer) templates.newTransformer()).overrideDefaultParser);
+        assertEquals(initial, ((SecureTransformer) factory.newTransformerHandler(templates).getTransformer()).overrideDefaultParser);
+        final SecureTemplates next = (SecureTemplates) factory.newTemplates(AttackTestSupport.streamSource(AttackTestSupport.xsltBody("next")));
+        assertEquals(!initial, next.overrideDefaultParser);
     }
 
     @Test

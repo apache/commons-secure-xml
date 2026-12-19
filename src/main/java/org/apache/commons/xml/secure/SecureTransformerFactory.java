@@ -92,6 +92,18 @@ import org.xml.sax.XMLReader;
  * standard {@link TransformerFactory} API.
  * </p>
  * <p>
+ * Stylesheet compilation uses the {@link URIResolver} set when compilation starts, or when the {@link TemplatesHandler} is created for SAX input.
+ * The resulting {@link Templates} retain that resolver and the parser selection for {@link Templates#newTransformer()},
+ * {@link SAXTransformerFactory#newTransformerHandler(Templates)} and {@link SAXTransformerFactory#newXMLFilter(Templates)}.
+ * Later factory changes apply to new compilations.
+ * To override the resolver for a single transformation, use {@link Transformer#setURIResolver(URIResolver)}.
+ * </p>
+ * <p>
+ * Each call to the provider selects the captured resolver on the calling thread. If you supply an {@link XMLReader} in a stylesheet {@link SAXSource},
+ * deliver its SAX events on the thread that calls {@code parse}. A provider resolving nested includes or imports on another thread can see the
+ * factory's current resolver.
+ * </p>
+ * <p>
  * This class is not itself a {@link TransformerFactory}, so it inherits none of the static JAXP factory methods. A caller therefore cannot obtain an unsecured
  * factory through this class by calling a method such as {@code newDefaultInstance()}. The secure factories are instances of private nested classes.
  * </p>
@@ -125,10 +137,6 @@ public final class SecureTransformerFactory {
                 throw new TransformerConfigurationException("Underlying implementation returned a null " + what + ".");
             }
             return value;
-        }
-
-        private static Templates unwrap(final Templates templates) {
-            return templates instanceof SecureTemplates ? ((SecureTemplates) templates).getDelegate() : templates;
         }
 
         private final SAXTransformerFactory delegate;
@@ -178,9 +186,11 @@ public final class SecureTransformerFactory {
 
         @Override
         public TemplatesHandler newTemplatesHandler() throws TransformerConfigurationException {
-            // newTemplatesHandler() should never return null for a specification-compliant factory.
-            final TemplatesHandler handler = delegate.newTemplatesHandler();
-            return handler == null ? null : new SecureTemplatesHandler(handler, getURIResolver(), standard.emptySource, standard.overrideDefaultParser());
+            final StylesheetCompilation compilation = standard.compilation();
+            try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+                final TemplatesHandler handler = delegate.newTemplatesHandler();
+                return handler == null ? null : new SecureTemplatesHandler(handler, compilation);
+            }
         }
 
         @Override
@@ -206,7 +216,12 @@ public final class SecureTransformerFactory {
          */
         @Override
         public TransformerHandler newTransformerHandler(final Source source) throws TransformerConfigurationException {
-            return secure(delegate.newTransformerHandler(SecureSAXParserFactory.secure(source, standard.overrideDefaultParser())));
+            final StylesheetCompilation compilation = standard.compilation();
+            try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+                final TransformerHandler handler = delegate.newTransformerHandler(SecureSAXParserFactory.secure(source, compilation.overrideDefaultParser));
+                return handler == null ? null : new SecureTransformerHandler(handler, compilation.uriResolver, compilation.emptySource,
+                        compilation.overrideDefaultParser);
+            }
         }
 
         /**
@@ -222,9 +237,11 @@ public final class SecureTransformerFactory {
             // Implementations:
             // - cast templates.newTransformer() to their own Transformer type, so hand them the wrapped implementation Templates, not the wrapper;
             // - raise NullPointerException for a null argument, except Saxon; rejecting it here keeps that uniform, as on the other methods.
-            final Templates unwrapped = unwrap(Objects.requireNonNull(templates, "templates"));
+            final SecureTemplates secured = templates instanceof SecureTemplates ? (SecureTemplates) templates : null;
+            final Templates unwrapped = secured == null ? Objects.requireNonNull(templates, "templates") : secured.getDelegate();
             try {
-                return secure(delegate.newTransformerHandler(unwrapped));
+                final TransformerHandler handler = delegate.newTransformerHandler(unwrapped);
+                return secured == null ? secure(handler) : secured.secure(handler);
             } catch (final ClassCastException e) {
                 throw new TransformerConfigurationException("Failed to create a TransformerHandler from a Templates of type "
                         + unwrapped.getClass().getName(), e);
@@ -333,6 +350,11 @@ public final class SecureTransformerFactory {
         private final FallbackIgnoreURIResolver floor;
 
         /**
+         * Each factory has its own context so callbacks to another factory or handlers on different threads cannot inherit this compilation's resolver.
+         */
+        private final ThreadLocal<FallbackIgnoreURIResolver> activeCompilation = new ThreadLocal<>();
+
+        /**
          * Whether the delegate recognizes {@value SecureSAXParserFactory#OVERRIDE_DEFAULT_PARSER}; its value is read for each created product, as in the JDK.
          */
         private final boolean supportsOverrideDefaultParser;
@@ -348,9 +370,18 @@ public final class SecureTransformerFactory {
             this.delegate = Objects.requireNonNull(delegate, "delegate");
             this.emptySource = emptySource;
             this.supportsOverrideDefaultParser = probeOverrideDefaultParser(delegate);
-            this.floor = new FallbackIgnoreURIResolver(null, emptySource, this::overrideDefaultParser);
+            this.floor = new FallbackIgnoreURIResolver(null, emptySource, this::overrideDefaultParser, activeCompilation);
             // Compile-time block for xsl:import/xsl:include and document(); a caller-set resolver is routed through the floor rather than replacing it.
             delegate.setURIResolver(floor);
+        }
+
+        /**
+         * Captures the resolver and parser selection before the provider can call application code.
+         *
+         * @return The settings for this stylesheet and the transformers it produces.
+         */
+        private StylesheetCompilation compilation() {
+            return new StylesheetCompilation(activeCompilation, getURIResolver(), emptySource, overrideDefaultParser());
         }
 
         /**
@@ -404,6 +435,24 @@ public final class SecureTransformerFactory {
          */
         @Override
         public Source getAssociatedStylesheet(final Source source, final String media, final String title, final String charset)
+                throws TransformerConfigurationException {
+            // A source or error listener can start an independent scan while the provider is compiling a stylesheet.
+            try (StylesheetCompilation.Scope ignored = StylesheetCompilation.use(activeCompilation, null)) {
+                return scanAssociatedStylesheet(source, media, title, charset);
+            }
+        }
+
+        /**
+         * Scans for stylesheet processing instructions using the factory's current resolver.
+         *
+         * @param source The document to scan.
+         * @param media The requested media, or {@code null}.
+         * @param title The requested title, or {@code null}.
+         * @param charset The requested character set, or {@code null}.
+         * @return The associated stylesheet, or {@code null} if none matched.
+         * @throws TransformerConfigurationException If scanning or resolving the stylesheet fails.
+         */
+        private Source scanAssociatedStylesheet(final Source source, final String media, final String title, final String charset)
                 throws TransformerConfigurationException {
             // Xalan's getAssociatedStylesheet drops a SAXSource's reader and self-provisions its own to scan for xml-stylesheet PIs (XALANJ-2849), and the
             // JDK's XSLTC did the same before 8u162; hand those a DOM so no parser but ours ever sees the document.
@@ -480,8 +529,10 @@ public final class SecureTransformerFactory {
         @Override
         public Templates newTemplates(final Source source) throws TransformerConfigurationException {
             // newTemplates() should never return null for a specification-compliant factory.
-            final Templates templates = delegate.newTemplates(SecureSAXParserFactory.secure(source, overrideDefaultParser()));
-            return templates == null ? null : new SecureTemplates(templates, getURIResolver(), emptySource, overrideDefaultParser());
+            final StylesheetCompilation compilation = compilation();
+            try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+                return compilation.secure(delegate.newTemplates(SecureSAXParserFactory.secure(source, compilation.overrideDefaultParser)));
+            }
         }
 
         @Override
@@ -501,8 +552,11 @@ public final class SecureTransformerFactory {
         @Override
         public Transformer newTransformer(final Source source) throws TransformerConfigurationException {
             // newTransformer() should never return null for a specification-compliant factory.
-            final Transformer transformer = delegate.newTransformer(SecureSAXParserFactory.secure(source, overrideDefaultParser()));
-            return transformer == null ? null : new SecureTransformer(transformer, getURIResolver(), emptySource, overrideDefaultParser());
+            final StylesheetCompilation compilation = compilation();
+            try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+                final Transformer transformer = delegate.newTransformer(SecureSAXParserFactory.secure(source, compilation.overrideDefaultParser));
+                return transformer == null ? null : new SecureTransformer(transformer, compilation.uriResolver, emptySource, compilation.overrideDefaultParser);
+            }
         }
 
         /**

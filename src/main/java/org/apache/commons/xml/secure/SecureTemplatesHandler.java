@@ -18,11 +18,8 @@
 package org.apache.commons.xml.secure;
 
 import java.util.Objects;
-import java.util.function.Supplier;
 
-import javax.xml.transform.Source;
 import javax.xml.transform.Templates;
-import javax.xml.transform.URIResolver;
 import javax.xml.transform.sax.TemplatesHandler;
 
 import org.xml.sax.Attributes;
@@ -30,123 +27,124 @@ import org.xml.sax.Locator;
 import org.xml.sax.SAXException;
 
 /**
- * {@link TemplatesHandler} wrapper whose only purpose is to return a {@link SecureTemplates} from {@link TemplatesHandler#getTemplates()}.
+ * Uses the resolver captured at handler creation for every stage of stylesheet compilation.
  *
  * <p>
- * The handler itself only compiles: the caller drives the stylesheet's SAX events, and {@code xsl:include}/{@code xsl:import} hrefs already resolve through
- * the delegate factory's resolver, which is the secure floor. What the raw handler lacks is the runtime side: the {@link Templates} it compiles produce
- * Transformers without a {@link URIResolver} floor. Wrapping {@code getTemplates()} closes that, exactly as
- * {@link javax.xml.transform.TransformerFactory#newTemplates newTemplates} does.
+ * Scope each call separately because another handler can receive events between two calls, and a failed parse may never deliver {@code endDocument()}.
+ * The resulting templates retain the same resolver for runtime {@code document()} calls.
  * </p>
  */
 final class SecureTemplatesHandler implements TemplatesHandler {
 
     private final TemplatesHandler delegate;
+    private final StylesheetCompilation compilation;
 
     /**
-     * Compile-time URIResolver snapshot, restored onto Transformers produced from the compiled Templates.
-     */
-    private final URIResolver factoryUriResolver;
-
-    /**
-     * Empty-{@link Source} supplier for the produced Templates' floor; {@code null} means the default empty DOM.
-     */
-    private final Supplier<Source> emptySource;
-
-    /**
-     * Snapshot of the factory's {@value SecureSAXParserFactory#OVERRIDE_DEFAULT_PARSER} outcome, carried onto the produced Templates.
-     */
-    private final boolean overrideDefaultParser;
-
-    /**
-     * Constructs a new instance.
+     * Wraps a provider's stylesheet handler.
      *
-     * @param delegate The delegate to wrap; must not be {@code null}.
-     * @param factoryUriResolver The factory's compile-time URIResolver snapshot to restore onto Transformers produced from the compiled Templates; may be
-     * {@code null}.
-     * @param emptySource The empty-{@link Source} supplier for the produced Templates; may be {@code null} for the default empty DOM document.
-     * @param overrideDefaultParser whether the produced Templates' source rewrites should use the pluggable parser lookup instead of the platform's built-in
-     * parser.
-     * @throws NullPointerException Thrown if {@code delegate} is {@code null}.
+     * @param delegate The provider's handler.
+     * @param compilation The settings captured when the handler was created.
      */
-    SecureTemplatesHandler(final TemplatesHandler delegate, final URIResolver factoryUriResolver, final Supplier<Source> emptySource,
-            final boolean overrideDefaultParser) {
+    SecureTemplatesHandler(final TemplatesHandler delegate, final StylesheetCompilation compilation) {
         this.delegate = Objects.requireNonNull(delegate, "delegate");
-        this.factoryUriResolver = factoryUriResolver;
-        this.emptySource = emptySource;
-        this.overrideDefaultParser = overrideDefaultParser;
+        this.compilation = compilation;
     }
 
     @Override
     public void characters(final char[] ch, final int start, final int length) throws SAXException {
-        delegate.characters(ch, start, length);
+        try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+            delegate.characters(ch, start, length);
+        }
     }
 
     @Override
     public void endDocument() throws SAXException {
-        delegate.endDocument();
+        try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+            delegate.endDocument();
+        }
     }
 
     @Override
     public void endElement(final String uri, final String localName, final String qName) throws SAXException {
-        delegate.endElement(uri, localName, qName);
+        try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+            delegate.endElement(uri, localName, qName);
+        }
     }
 
     @Override
     public void endPrefixMapping(final String prefix) throws SAXException {
-        delegate.endPrefixMapping(prefix);
+        try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+            delegate.endPrefixMapping(prefix);
+        }
     }
 
     @Override
     public String getSystemId() {
-        return delegate.getSystemId();
+        try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+            return delegate.getSystemId();
+        }
     }
 
     @Override
     public Templates getTemplates() {
-        // Null before the stylesheet's endDocument (and on a failed compile in some implementations).
-        final Templates templates = delegate.getTemplates();
-        return templates == null ? null : new SecureTemplates(templates, factoryUriResolver, emptySource, overrideDefaultParser);
+        try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+            return compilation.secure(delegate.getTemplates());
+        }
     }
 
     @Override
     public void ignorableWhitespace(final char[] ch, final int start, final int length) throws SAXException {
-        delegate.ignorableWhitespace(ch, start, length);
+        try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+            delegate.ignorableWhitespace(ch, start, length);
+        }
     }
 
     @Override
     public void processingInstruction(final String target, final String data) throws SAXException {
-        delegate.processingInstruction(target, data);
+        try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+            delegate.processingInstruction(target, data);
+        }
     }
 
     @Override
     public void setDocumentLocator(final Locator locator) {
-        delegate.setDocumentLocator(locator);
+        try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+            delegate.setDocumentLocator(locator);
+        }
     }
 
     @Override
     public void setSystemId(final String systemID) {
-        delegate.setSystemId(systemID);
+        try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+            delegate.setSystemId(systemID);
+        }
     }
 
     @Override
     public void skippedEntity(final String name) throws SAXException {
-        delegate.skippedEntity(name);
+        try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+            delegate.skippedEntity(name);
+        }
     }
-
 
     @Override
     public void startDocument() throws SAXException {
-        delegate.startDocument();
+        try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+            delegate.startDocument();
+        }
     }
 
     @Override
     public void startElement(final String uri, final String localName, final String qName, final Attributes atts) throws SAXException {
-        delegate.startElement(uri, localName, qName, atts);
+        try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+            delegate.startElement(uri, localName, qName, atts);
+        }
     }
 
     @Override
     public void startPrefixMapping(final String prefix, final String uri) throws SAXException {
-        delegate.startPrefixMapping(prefix, uri);
+        try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+            delegate.startPrefixMapping(prefix, uri);
+        }
     }
 }

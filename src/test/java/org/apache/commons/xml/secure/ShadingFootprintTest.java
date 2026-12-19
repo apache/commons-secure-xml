@@ -129,6 +129,8 @@ class ShadingFootprintTest {
             "SecureTransformerHandler",
             "SecureXMLFilter",
             "SecureXMLReader",
+            "StylesheetCompilation",
+            "StylesheetCompilation$Scope",
             "SaxonProvider",
             "SaxonProvider$1",
             "SaxonProvider$SecureConfiguration",

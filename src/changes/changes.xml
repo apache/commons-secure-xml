@@ -46,6 +46,7 @@ The <action> type attribute can be add, update, fix, or remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Resolve empty and query-only entity references against the full document path and preserve adjacent slashes in relative system identifiers.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Honor the SchemaFactory's LSResourceResolver for DTDs and external entities referenced by schema documents parsed with a library-created reader.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Preserve SAX 2 namespace settings and handlers across SAX 1 parses and clear SAX 1 handlers on SAXParser.reset().</action>
+      <action type="fix" dev="ggregory" due-to="Gary Gregory">Preserve the URIResolver captured at stylesheet compilation or TemplatesHandler creation for includes, imports and runtime document() calls, including through TransformerHandler.</action>
       <!-- ADD -->
       <!-- UPDATE -->
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump Apache Commons Parent from 107 to 108 (#127).</action>

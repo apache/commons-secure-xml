@@ -427,6 +427,19 @@ SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
         a parent reader you set on a filter, are your own configuration, like any caller-supplied parser. See the <a href="../threat_model.html">Threat
           Model</a> for the exact scope.
       </p>
+      <p>
+        A <code>TemplatesHandler</code> captures the factory's <code>URIResolver</code> when the handler is created.
+        Changing the factory before supplying the SAX events does not redirect <code>xsl:include</code> or <code>xsl:import</code>.
+        Transformers, handlers and filters created from the compiled <code>Templates</code> use that same resolver for <code>document()</code>,
+        even when another compatible secure factory creates the handler or filter.
+        They also retain the <code>jdk.xml.overrideDefaultParser</code> setting captured at compilation on factories that support it.
+        To change the resolver for a single transformation, call <code>handler.getTransformer().setURIResolver(resolver)</code>.
+      </p>
+      <p>
+        If a stylesheet or its resolver supplies a <code>SAXSource</code> with a custom reader, have the reader deliver events on the thread that
+        calls <code>parse</code>. The resolver selection applies to that thread for the duration of each provider call. A nested include or import
+        processed on a worker thread can use the factory's current resolver.
+      </p>
     </section>
     <section id="caching-and-thread-safety">
       <h2>Caching and Thread Safety</h2>
