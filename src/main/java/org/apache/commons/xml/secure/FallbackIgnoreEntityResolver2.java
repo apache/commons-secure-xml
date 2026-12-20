@@ -21,6 +21,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.file.Paths;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Objects;
@@ -57,14 +58,26 @@ final class FallbackIgnoreEntityResolver2 extends DefaultHandler2 {
     private static final byte[] EMPTY = {};
 
     /**
+     * Supplies the default base for a four-argument callback or schema redirect with a missing or relative base URI.
+     *
+     * <p>
+     * SAX specifies no default base URI. <a href="https://www.rfc-editor.org/rfc/rfc3986.html#section-5.1.4">RFC 3986, section 5.1.4</a> leaves that choice
+     * to the application. For a stream without a system identifier, the JDK parser and Apache Xerces both use the working directory as the default base
+     * when calling a plain {@link EntityResolver}. The supplier avoids a directory lookup when the identifier or base URI is already absolute.
+     * </p>
+     */
+    static final Supplier<URI> WORKING_DIRECTORY = () -> Paths.get("").toUri();
+
+    /**
      * Resolves an entity's system identifier against its base URI without opening the resource.
      *
-     * @param baseURI  The absolute base URI to resolve against, or {@code null} if none is available.
+     * @param baseURI  The base URI to resolve against, or {@code null} if none is available.
      * @param systemId The system identifier, possibly relative to {@code baseURI}.
+     * @param defaultBase Supplies the default base, or {@code null} if the parser used the two-argument callback.
      * @return The absolute system identifier, or {@code systemId} unchanged if resolution is impossible.
      */
-    private static String absolutize(final String baseURI, final String systemId) {
-        final String absolute = absoluteSystemId(baseURI, systemId, null);
+    private static String absolutize(final String baseURI, final String systemId, final Supplier<URI> defaultBase) {
+        final String absolute = absoluteSystemId(baseURI, systemId, defaultBase);
         return absolute != null ? absolute : systemId;
     }
 
@@ -74,7 +87,7 @@ final class FallbackIgnoreEntityResolver2 extends DefaultHandler2 {
      *
      * @param baseURI The supplied base URI, or {@code null}.
      * @param systemId The system identifier.
-     * @param defaultBase Supplies an absolute hierarchical URI only if the supplied base is missing or relative, or {@code null} for no default.
+     * @param defaultBase Supplies the working directory URI with or without a trailing slash, or {@code null} for no default.
      * @return The absolute system identifier, or {@code null} if resolution is impossible.
      */
     static String absoluteSystemId(final String baseURI, final String systemId, final Supplier<URI> defaultBase) {
@@ -92,7 +105,15 @@ final class FallbackIgnoreEntityResolver2 extends DefaultHandler2 {
                 if (defaultBase == null) {
                     return null;
                 }
-                final URI directory = defaultBase.get();
+                final URI location;
+                try {
+                    location = defaultBase.get();
+                } catch (final SecurityException e) {
+                    // If access to user.dir is denied, the plain resolver can still handle the original identifier.
+                    return null;
+                }
+                // Path.toUri() can omit the trailing slash if it cannot confirm that the working directory exists.
+                final URI directory = location.getRawPath().endsWith("/") ? location : new URI(location + "/");
                 base = base == null ? directory : new URI(resolveHierarchical(directory, base));
             }
             if (!base.isOpaque()) {
@@ -188,7 +209,14 @@ final class FallbackIgnoreEntityResolver2 extends DefaultHandler2 {
     }
 
     /**
-     * Forwards a four-argument callback without applying the fallback. A plain resolver needs an absolute system ID because it receives no base URI.
+     * Forwards a four-argument callback without applying the fallback.
+     *
+     * <p>
+     * {@link EntityResolver2#resolveEntity(String, String, String, String)} accepts a relative system identifier and specifies an absolute or {@code null}
+     * base URI. Pass both arguments through unchanged to an extended resolver. SAX requires the parser to resolve a URL fully before calling
+     * {@link EntityResolver#resolveEntity(String, String)}. For that callback, use {@link #WORKING_DIRECTORY} when the base is {@code null}.
+     * As a defensive measure, resolve a relative base against that directory first.
+     * </p>
      *
      * @param resolver the caller's resolver, or {@code null}.
      * @param name the entity name.
@@ -204,7 +232,7 @@ final class FallbackIgnoreEntityResolver2 extends DefaultHandler2 {
         if (resolver instanceof EntityResolver2) {
             return ((EntityResolver2) resolver).resolveEntity(name, publicId, baseURI, systemId);
         }
-        return resolver == null ? null : resolver.resolveEntity(publicId, absolutize(baseURI, systemId));
+        return resolver == null ? null : resolver.resolveEntity(publicId, absolutize(baseURI, systemId, WORKING_DIRECTORY));
     }
 
     /**
@@ -237,38 +265,40 @@ final class FallbackIgnoreEntityResolver2 extends DefaultHandler2 {
 
     /**
      * Outcome when neither the caller delegate nor this resolver provides the entity. Resolves to empty content by default, so the external resource is neither
-     * fetched nor leaked and the parse continues with no replacement text. The returned source echoes the requested identifiers (with {@code systemId}
-     * absolutized): the parser reads the empty byte stream, but Xerces still derives the entity's base URI from the system ID and fails on a {@code null} one.
+     * fetched nor leaked and the parse continues with no replacement text. The returned source echoes the requested identifiers, resolving the system ID
+     * when possible. Xerces still derives the entity's base URI from the system ID even when reading the empty byte stream.
      *
      * @param name     The entity name, or {@code null} if unavailable.
      * @param publicId The public identifier, or {@code null} if none.
      * @param baseURI  The base URI for relative resolution, or {@code null}.
      * @param systemId The system identifier of the unresolved entity.
+     * @param defaultBase Supplies the default base, or {@code null} if the parser used the two-argument callback.
      * @return an empty {@link InputSource} carrying the requested identifiers.
      * @throws SAXException Thrown when {@value SecureException#THROW_ON_UNRESOLVED} is set: unresolved references are rejected instead of resolved to empty.
      */
-    private InputSource onUnresolved(final String name, final String publicId, final String baseURI, final String systemId) throws SAXException {
+    private InputSource onUnresolved(final String name, final String publicId, final String baseURI, final String systemId, final Supplier<URI> defaultBase)
+            throws SAXException {
         if (SecureException.throwOnUnresolved()) {
             throw new SAXException(SecureException.forbidden(name, null, publicId, systemId, baseURI));
         }
         final InputSource empty = new InputSource(new ByteArrayInputStream(EMPTY));
         empty.setPublicId(publicId);
-        empty.setSystemId(absolutize(baseURI, systemId));
+        empty.setSystemId(absolutize(baseURI, systemId, defaultBase));
         return empty;
     }
 
     @Override
     public InputSource resolveEntity(final String publicId, final String systemId) throws SAXException, IOException {
-        // Preserve the parser's two-argument callback even for an EntityResolver2. An absolute system ID may still need spaces escaped.
-        final InputSource resolved = delegate == null ? null : delegate.resolveEntity(publicId, absolutize(null, systemId));
-        return resolved != null ? resolved : onUnresolved(null, publicId, null, systemId);
+        // The JDK can pass a relative literal for a nested parameter entity. This callback omits the declaring DTD's base, so do not guess one.
+        final InputSource resolved = delegate == null ? null : delegate.resolveEntity(publicId, absolutize(null, systemId, null));
+        return resolved != null ? resolved : onUnresolved(null, publicId, null, systemId, null);
     }
 
     @Override
     public InputSource resolveEntity(final String name, final String publicId, final String baseURI, final String systemId)
             throws SAXException, IOException {
         final InputSource resolved = resolveWithDelegate(delegate, name, publicId, baseURI, systemId);
-        return resolved != null ? resolved : onUnresolved(name, publicId, baseURI, systemId);
+        return resolved != null ? resolved : onUnresolved(name, publicId, baseURI, systemId, WORKING_DIRECTORY);
     }
 
     /**
