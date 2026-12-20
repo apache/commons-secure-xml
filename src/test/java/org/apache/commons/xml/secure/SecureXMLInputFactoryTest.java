@@ -35,6 +35,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import javax.xml.stream.EventFilter;
@@ -54,6 +55,10 @@ import javax.xml.transform.stream.StreamSource;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Unit tests for {@link SecureXMLInputFactory} and the {@link XMLInputFactory} wrapper it installs.
@@ -320,6 +325,8 @@ class SecureXMLInputFactoryTest {
 
     private static final String SYSTEM_ID = "http://example.invalid/document.xml";
 
+    private static final String UNDECLARED_ENTITY_XML = "<root>A&copyright;B</root>";
+
     /**
      * Drains every event from the event reader and returns the accumulated character and CDATA data.
      */
@@ -353,6 +360,30 @@ class SecureXMLInputFactoryTest {
             reader.close();
         }
         return text.toString();
+    }
+
+    /**
+     * Reads a fresh document so each reader uses the factory's current resolver. Woodstox can defer a stream reader's parsing error
+     * until {@link XMLStreamReader#getText()}, which cannot throw the checked {@link XMLStreamException}.
+     * Use {@link XMLStreamReader#getElementText()} to report the error through the StAX API.
+     *
+     * @param factory the factory that creates the reader.
+     * @param events whether to use an event reader or a stream reader.
+     * @return the text surrounding the entity and any replacement text.
+     * @throws XMLStreamException if the reader rejects the reference or cannot read the document.
+     */
+    private static String readUndeclaredEntity(final XMLInputFactory factory, final boolean events) throws XMLStreamException {
+        final StringReader input = new StringReader(UNDECLARED_ENTITY_XML);
+        if (events) {
+            return drainEvents(factory.createXMLEventReader(input));
+        }
+        final XMLStreamReader reader = factory.createXMLStreamReader(input);
+        try {
+            reader.nextTag();
+            return reader.getElementText();
+        } finally {
+            reader.close();
+        }
     }
 
     @Test
@@ -444,28 +475,30 @@ class SecureXMLInputFactoryTest {
         assertSame(caller, secure.getProperty(XMLInputFactory.RESOLVER), "getProperty must report the delegate of the caller's floor");
     }
 
-    @Test
-    void setPropertyNullResolverClearsCallerDelegate() {
-        final RecordingXMLInputFactory fake = new RecordingXMLInputFactory();
-        final XMLInputFactory secure = SecureXMLInputFactory.secure(fake);
-        final FallbackIgnoreXMLResolver floor = (FallbackIgnoreXMLResolver) fake.resolverHook;
-        final XMLResolver caller = (publicID, systemID, baseURI, namespace) -> null;
-        secure.setXMLResolver(caller);
-        secure.setProperty(XMLInputFactory.RESOLVER, null);
-        assertNull(floor.getDelegate(), "a null resolver property must clear the floor's delegate");
-        assertNull(secure.getXMLResolver(), "getXMLResolver must report no caller resolver");
-    }
-
-    @Test
-    void setPropertyRoutesEveryResolverHookUniformly() {
+    /**
+     * Checks the resolver actually installed on the delegate. The public getter reports {@code null} both for a cleared optional
+     * Woodstox resolver and for an external resolver whose fallback still supplies empty content.
+     *
+     * @param property the resolver property to set and clear.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = { XMLInputFactory.RESOLVER, SecureXMLInputFactory.WSTX_DTD_RESOLVER, SecureXMLInputFactory.WSTX_ENTITY_RESOLVER,
+            SecureXMLInputFactory.WSTX_UNDECLARED_ENTITY_RESOLVER })
+    void setPropertyInstallsAndClearsResolvers(final String property) {
         final RecordingXMLInputFactory fake = new RecordingXMLInputFactory();
         final XMLInputFactory secure = SecureXMLInputFactory.secure(fake);
         final XMLResolver caller = (publicID, systemID, baseURI, namespace) -> "resolved";
-        for (final String hook : new String[] { XMLInputFactory.RESOLVER, SecureXMLInputFactory.WSTX_DTD_RESOLVER, SecureXMLInputFactory.WSTX_ENTITY_RESOLVER,
-                SecureXMLInputFactory.WSTX_UNDECLARED_ENTITY_RESOLVER }) {
-            fake.setProperty(hook, null);
-            secure.setProperty(hook, caller);
-            assertSame(caller, secure.getProperty(hook), "the caller's resolver must be reported unwrapped on " + hook);
+        fake.setProperty(property, null);
+        secure.setProperty(property, caller);
+        final FallbackIgnoreXMLResolver captured = assertInstanceOf(FallbackIgnoreXMLResolver.class, fake.resolverHook);
+        assertSame(caller, secure.getProperty(property));
+        secure.setProperty(property, null);
+        assertNull(secure.getProperty(property));
+        assertSame(caller, captured.getDelegate(), "existing readers must retain the resolver they captured");
+        if (SecureXMLInputFactory.WSTX_UNDECLARED_ENTITY_RESOLVER.equals(property)) {
+            assertNull(fake.resolverHook);
+        } else {
+            assertNull(assertInstanceOf(FallbackIgnoreXMLResolver.class, fake.resolverHook).getDelegate());
         }
     }
 
@@ -513,15 +546,24 @@ class SecureXMLInputFactoryTest {
         assertNull(((FallbackIgnoreXMLResolver) captured).getDelegate(), "the floor an existing reader captured must keep resolving to empty");
     }
 
-    @Test
-    void setXMLResolverNullClearsCallerDelegate() {
+    /**
+     * Verifies that both StAX entry points clear the caller's external resolver and leave the fallback installed on the factory.
+     *
+     * @param property whether to clear the resolver through the property or the typed setter.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void setXMLResolverNullClearsCallerDelegate(final boolean property) {
         final RecordingXMLInputFactory fake = new RecordingXMLInputFactory();
         final XMLInputFactory secure = SecureXMLInputFactory.secure(fake);
-        final FallbackIgnoreXMLResolver floor = (FallbackIgnoreXMLResolver) fake.resolverHook;
         final XMLResolver caller = (publicID, systemID, baseURI, namespace) -> null;
         secure.setXMLResolver(caller);
-        secure.setXMLResolver(null);
-        assertNull(floor.getDelegate(), "a null caller resolver must clear the floor's delegate");
+        if (property) {
+            secure.setProperty(XMLInputFactory.RESOLVER, null);
+        } else {
+            secure.setXMLResolver(null);
+        }
+        assertNull(assertInstanceOf(FallbackIgnoreXMLResolver.class, fake.resolverHook).getDelegate());
         assertNull(secure.getXMLResolver(), "getXMLResolver must report no caller resolver");
     }
 
@@ -563,31 +605,103 @@ class SecureXMLInputFactoryTest {
         assertSame(second, factory.getProperty(SecureXMLInputFactory.WSTX_DTD_RESOLVER), "a second caller resolver must replace the first behind the floor");
     }
 
+    /**
+     * Checks that clearing the optional resolver leaves both external resolvers and an existing reader's resolver intact.
+     * Woodstox can share a resolver across properties and readers, so changing it in place could affect all of them.
+     *
+     * @throws XMLStreamException if the existing reader cannot resolve the entity.
+     */
     @Test
-    void woodstoxResolverHooksStayIndependent() {
-        // Woodstox routes setXMLResolver to both its DTD-subset and entity hooks, so one floor object sits on several of them. Setting one hook must not
-        // answer the others, which it would if the shared floor were mutated in place.
+    void woodstoxResolverHooksStayIndependent() throws XMLStreamException {
         final XMLInputFactory secure = SecureXMLInputFactory.newInstance();
+        Assumptions.assumeTrue(secure.isPropertySupported(SecureXMLInputFactory.WSTX_DTD_RESOLVER)
+                && secure.isPropertySupported(SecureXMLInputFactory.WSTX_ENTITY_RESOLVER)
+                && secure.isPropertySupported(SecureXMLInputFactory.WSTX_UNDECLARED_ENTITY_RESOLVER), "requires the Woodstox resolver hooks");
         final XMLResolver dtd = (publicID, systemID, baseURI, namespace) -> null;
-        try {
-            secure.setProperty(SecureXMLInputFactory.WSTX_DTD_RESOLVER, dtd);
-        } catch (final IllegalArgumentException notWoodstox) {
-            Assumptions.abort("the implementation does not support " + SecureXMLInputFactory.WSTX_DTD_RESOLVER);
-            return;
-        }
+        secure.setProperty(SecureXMLInputFactory.WSTX_DTD_RESOLVER, dtd);
         assertSame(dtd, secure.getProperty(SecureXMLInputFactory.WSTX_DTD_RESOLVER), "the hook the caller named must report their resolver");
         assertNull(secure.getProperty(SecureXMLInputFactory.WSTX_ENTITY_RESOLVER), "a resolver set on the DTD hook must not answer the entity hook");
+        final XMLResolver entity = (publicID, systemID, baseURI, namespace) -> null;
+        secure.setProperty(SecureXMLInputFactory.WSTX_ENTITY_RESOLVER, entity);
+        final XMLResolver undeclared = (publicID, systemID, baseURI, namespace) -> new StringReader("Copyright");
+        secure.setProperty(SecureXMLInputFactory.WSTX_UNDECLARED_ENTITY_RESOLVER, undeclared);
+        final XMLStreamReader reader = secure.createXMLStreamReader(new StringReader(UNDECLARED_ENTITY_XML));
+        try {
+            secure.setProperty(SecureXMLInputFactory.WSTX_UNDECLARED_ENTITY_RESOLVER, null);
+            reader.nextTag();
+            assertEquals("ACopyrightB", reader.getElementText());
+        } finally {
+            reader.close();
+        }
+        assertSame(dtd, secure.getProperty(SecureXMLInputFactory.WSTX_DTD_RESOLVER));
+        assertSame(entity, secure.getProperty(SecureXMLInputFactory.WSTX_ENTITY_RESOLVER));
     }
 
-    @Test
-    void woodstoxUndeclaredEntityHookWrapsCallerResolver() {
+    /**
+     * Checks that clearing Woodstox's optional resolver restores its default rejection of undeclared entities. Installing an empty
+     * fallback instead silently changed {@code A&copyright;B} to {@code AB}. Check for the same exception type as a fresh
+     * factory because the library's strict fallback can also throw an {@link XMLStreamException}.
+     *
+     * @param events whether to use an event reader or a stream reader.
+     * @throws XMLStreamException if reading with a registered resolver fails.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void woodstoxClearsUndeclaredEntityResolver(final boolean events) throws XMLStreamException {
         final XMLInputFactory factory = SecureXMLInputFactory.newInstance();
-        Assumptions.assumeTrue(factory.isPropertySupported(SecureXMLInputFactory.WSTX_UNDECLARED_ENTITY_RESOLVER),
-                "requires the Woodstox undeclared-entity resolver hook");
-        final XMLResolver caller = (publicID, systemID, baseURI, namespace) -> null;
-        factory.setProperty(SecureXMLInputFactory.WSTX_UNDECLARED_ENTITY_RESOLVER, caller);
-        assertSame(caller, factory.getProperty(SecureXMLInputFactory.WSTX_UNDECLARED_ENTITY_RESOLVER),
-                "the Woodstox hook must report the caller's resolver unwrapped");
+        final String property = SecureXMLInputFactory.WSTX_UNDECLARED_ENTITY_RESOLVER;
+        Assumptions.assumeTrue(factory.isPropertySupported(property), "requires the Woodstox undeclared-entity resolver hook");
+        assertNull(factory.getProperty(property));
+        final XMLStreamException undeclared = assertThrows(XMLStreamException.class, () -> readUndeclaredEntity(factory, events));
+
+        final XMLResolver caller = (publicID, systemID, baseURI, namespace) -> new StringReader("Copyright");
+        factory.setProperty(property, caller);
+        assertSame(caller, factory.getProperty(property));
+        assertEquals("ACopyrightB", readUndeclaredEntity(factory, events));
+
+        factory.setProperty(property, null);
+        assertNull(factory.getProperty(property));
+        assertThrows(undeclared.getClass(), () -> readUndeclaredEntity(factory, events));
+    }
+
+    /**
+     * Checks that a registered resolver receives the undeclared entity name and can decline the reference. The fallback then
+     * supplies empty content by default or reports the unresolved reference in strict mode.
+     *
+     * @param events whether to use an event reader or a stream reader.
+     * @throws XMLStreamException if reading with the default fallback fails.
+     */
+    @ParameterizedTest
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    @ValueSource(booleans = { false, true })
+    void woodstoxDecliningUndeclaredEntityResolverUsesFallback(final boolean events) throws XMLStreamException {
+        final XMLInputFactory factory = SecureXMLInputFactory.newInstance();
+        final String property = SecureXMLInputFactory.WSTX_UNDECLARED_ENTITY_RESOLVER;
+        Assumptions.assumeTrue(factory.isPropertySupported(property), "requires the Woodstox undeclared-entity resolver hook");
+        final List<String> requests = new ArrayList<>();
+        final XMLResolver declining = (publicID, systemID, baseURI, namespace) -> {
+            requests.add(namespace);
+            return null;
+        };
+        factory.setProperty(property, declining);
+        assertSame(declining, factory.getProperty(property));
+        final String key = SecureException.THROW_ON_UNRESOLVED;
+        final String saved = System.clearProperty(key);
+        try {
+            assertEquals("AB", readUndeclaredEntity(factory, events));
+            assertEquals(Collections.singletonList("copyright"), requests);
+            requests.clear();
+            System.setProperty(key, "true");
+            final XMLStreamException failure = assertThrows(XMLStreamException.class, () -> readUndeclaredEntity(factory, events));
+            assertTrue(failure.getMessage().contains(key));
+            assertEquals(Collections.singletonList("copyright"), requests);
+        } finally {
+            if (saved == null) {
+                System.clearProperty(key);
+            } else {
+                System.setProperty(key, saved);
+            }
+        }
     }
 
     @Test
