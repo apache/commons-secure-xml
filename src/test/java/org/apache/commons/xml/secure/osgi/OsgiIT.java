@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-package org.apache.commons.xml.osgi;
+package org.apache.commons.xml.secure.osgi;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
