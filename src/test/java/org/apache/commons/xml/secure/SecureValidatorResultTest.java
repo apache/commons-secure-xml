@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.abort;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -199,6 +200,11 @@ class SecureValidatorResultTest {
             + "</xs:schema>";
 
     /**
+     * Allows arbitrary child elements and attributes so the writer's encoding is the only constraint on their names.
+     */
+    private static final String MARKUP_SCHEMA = "<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema'><xs:element name='root'/></xs:schema>";
+
+    /**
      * Exercises literal non-ASCII text, escaped markup and a character that requires a surrogate pair in Java.
      */
     private static final String XML = "<t:root xmlns:t='urn:test'>caf\u00e9 &amp; &lt;tea&gt; &#x1F33F;</t:root>";
@@ -296,6 +302,22 @@ class SecureValidatorResultTest {
     }
 
     /**
+     * Verifies that the document passes validation without output and that the serialization error identifies the writer's encoding.
+     *
+     * @param validator the validator to reuse for both calls.
+     * @param xml the input document.
+     * @param charset the encoding that cannot represent the markup.
+     * @throws Exception Thrown if validation without output or writer cleanup fails.
+     */
+    private static void assertUnencodableMarkup(final Validator validator, final String xml, final Charset charset) throws Exception {
+        validator.validate(streamSource(xml));
+        try (OutputStreamWriter writer = new OutputStreamWriter(new ByteArrayOutputStream(), charset)) {
+            final SAXException failure = assertThrows(SAXException.class, () -> validator.validate(streamSource(xml), new StreamResult(writer)));
+            assertTrue(failure.getMessage().contains(charset.name()), failure.getMessage());
+        }
+    }
+
+    /**
      * Supplies every incompatible combination of stream, SAX and DOM sources and results.
      *
      * @return the source and result types for each of the six ordered pairs.
@@ -322,7 +344,18 @@ class SecureValidatorResultTest {
      * @throws SAXException Thrown if the schema cannot be compiled.
      */
     private static Validator newValidator() throws SAXException {
-        return SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI).newSchema(streamSource(SCHEMA)).newValidator();
+        return newValidator(SCHEMA);
+    }
+
+    /**
+     * Creates a secure validator for the supplied schema.
+     *
+     * @param schema the XML Schema document.
+     * @return a fresh validator.
+     * @throws SAXException Thrown if the schema cannot be compiled.
+     */
+    private static Validator newValidator(final String schema) throws SAXException {
+        return SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI).newSchema(streamSource(schema)).newValidator();
     }
 
     /**
@@ -334,6 +367,21 @@ class SecureValidatorResultTest {
      */
     private static Element parseRoot(final InputSource input) throws Exception {
         return SecureDocumentBuilderFactory.newNSDocumentBuilder().parse(input).getDocumentElement();
+    }
+
+    /**
+     * Isolates each place where a non-ASCII character must be written literally, including a prefix used only in a namespace declaration.
+     *
+     * @return XML 1.0 and 1.1 documents whose markup cannot be encoded in US-ASCII.
+     */
+    static Stream<String> unencodableMarkup() {
+        return Stream.of("1.0", "1.1").flatMap(version -> Stream.of(
+                "<root><caf\u00e9/></root>",
+                "<root caf\u00e9='value'/>",
+                "<root xmlns:caf\u00e9='urn:test'/>",
+                "<root><?caf\u00e9?></root>",
+                "<?format caf\u00e9?><root/>")
+                .map(xml -> "<?xml version='" + version + "'?>" + xml));
     }
 
     /**
@@ -369,6 +417,31 @@ class SecureValidatorResultTest {
         validator.validate(streamSource(XML), new StreamResult(second));
         assertEquals(saved, first.toString());
         assertAugmented(new InputSource(new StringReader(second.toString())));
+    }
+
+    /**
+     * Checks markup with Java 8's optional X11 compound text encoding.
+     *
+     * <p>
+     * Its encoder rejects a string-backed character buffer even for ASCII names. Given an array-backed buffer, it can silently substitute
+     * question marks for a supplementary character. Verify both a representable instruction and one that would lose data.
+     * </p>
+     *
+     * @throws Exception Thrown if validation, serialization or reparsing fails.
+     */
+    @Test
+    void checksCompoundTextMarkup() throws Exception {
+        assumeFalse(AttackTestSupport.IS_ANDROID, "Android has no JDK serializer for X11 compound text output");
+        assumeTrue(Charset.isSupported("x-COMPOUND_TEXT"));
+        final Charset charset = Charset.forName("x-COMPOUND_TEXT");
+        final Validator validator = newValidator(MARKUP_SCHEMA);
+        final ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try (OutputStreamWriter writer = new OutputStreamWriter(output, charset)) {
+            validator.validate(streamSource("<root><?format caf\u00e9?></root>"), new StreamResult(writer));
+        }
+        final Element root = parseRoot(inputSource(new String(output.toByteArray(), charset)));
+        assertEquals("caf\u00e9", root.getFirstChild().getNodeValue());
+        assertUnencodableMarkup(validator, "<root><?format \uD83C\uDF3F?></root>", charset);
     }
 
     /**
@@ -578,6 +651,37 @@ class SecureValidatorResultTest {
         // Check the declaration against the actual bytes, too. A Reader would ignore the declared encoding.
         final Element root = parseRoot(new InputSource(new ByteArrayInputStream(output.toString().getBytes(StandardCharsets.UTF_8))));
         assertEquals("\uD83C\uDF3F", root.getAttribute("status"));
+    }
+
+    /**
+     * Checks that a Latin-1 writer preserves accented names and processing instructions alongside characters that require references.
+     *
+     * <p>
+     * The euro sign is outside Latin-1. Reparsing the bytes verifies that references preserve its value in both text and an attribute.
+     * </p>
+     *
+     * @param version the input XML version.
+     * @throws Exception Thrown if validation, writing or reparsing fails.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"1.0", "1.1"})
+    void preservesMarkupAndEscapesUnencodableValues(final String version) throws Exception {
+        assumeFalse(AttackTestSupport.IS_ANDROID, "Android has no JDK serializer for Latin-1 output");
+        final String xml = "<?xml version='" + version + "'?><root xmlns:pr\u00e9='urn:test'>"
+                + "<pr\u00e9:caf\u00e9 th\u00e9='\u20ac'>\u20ac<?caf\u00e9 th\u00e9?></pr\u00e9:caf\u00e9></root>";
+        final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (OutputStreamWriter writer = new OutputStreamWriter(bytes, StandardCharsets.ISO_8859_1)) {
+            newValidator(MARKUP_SCHEMA).validate(streamSource(xml), new StreamResult(writer));
+        }
+        final Element root = parseRoot(new InputSource(new ByteArrayInputStream(bytes.toByteArray())));
+        assertEquals("urn:test", root.lookupNamespaceURI("pr\u00e9"));
+        final Element child = (Element) root.getFirstChild();
+        assertEquals("urn:test", child.getNamespaceURI());
+        assertEquals("caf\u00e9", child.getLocalName());
+        assertEquals("\u20ac", child.getAttribute("th\u00e9"));
+        assertEquals("\u20ac", child.getTextContent());
+        assertEquals("caf\u00e9", child.getLastChild().getNodeName());
+        assertEquals("th\u00e9", child.getLastChild().getNodeValue());
     }
 
     /**
@@ -962,6 +1066,37 @@ class SecureValidatorResultTest {
     void rejectsNullSource() throws Exception {
         final Validator validator = newValidator();
         assertThrows(NullPointerException.class, () -> validator.validate(null, new StreamResult(new StringWriter())));
+    }
+
+    /**
+     * Checks that an ASCII writer cannot silently replace characters in names or processing instructions with question marks.
+     *
+     * <p>
+     * A character reference is illegal in an XML name and would become literal text inside a processing instruction. Validating the same document
+     * without a result first rules out a parse or schema error.
+     * </p>
+     *
+     * @param xml a document with one unencodable character in its markup.
+     * @throws Exception Thrown if validation without output or writer cleanup fails.
+     */
+    @ParameterizedTest
+    @MethodSource("unencodableMarkup")
+    void rejectsUnencodableMarkup(final String xml) throws Exception {
+        assumeFalse(AttackTestSupport.IS_ANDROID, "Android has no JDK serializer for US-ASCII output");
+        assertUnencodableMarkup(newValidator(MARKUP_SCHEMA), xml, StandardCharsets.US_ASCII);
+    }
+
+    /**
+     * Checks the qualified name supplied by the schema even when the input contains only ASCII. The generated prefix is ASCII but the local name
+     * contains a Greek letter that Latin-1 cannot represent.
+     *
+     * @throws Exception Thrown if validation without output or writer cleanup fails.
+     */
+    @Test
+    void rejectsUnencodableSchemaAttributeName() throws Exception {
+        assumeFalse(AttackTestSupport.IS_ANDROID, "Android has no JDK serializer for Latin-1 output");
+        final Validator validator = newValidator(SCHEMA.replace("name='status'", "name='\u03c0' form='qualified'"));
+        assertUnencodableMarkup(validator, "<root xmlns='urn:test'/>", StandardCharsets.ISO_8859_1);
     }
 
     /**

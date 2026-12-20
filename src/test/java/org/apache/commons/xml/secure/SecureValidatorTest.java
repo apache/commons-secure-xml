@@ -27,9 +27,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
@@ -68,6 +70,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.w3c.dom.ProcessingInstruction;
 import org.w3c.dom.ls.LSResourceResolver;
 import org.xml.sax.ErrorHandler;
 import org.xml.sax.InputSource;
@@ -461,6 +464,40 @@ class SecureValidatorTest {
     }
 
     /**
+     * Checks that a processing instruction without data survives serialization.
+     *
+     * <p>
+     * SAX allows a provider to report {@code null} for missing data. Supply the event directly because Xerces normally supplies an empty string.
+     * Reparse the output to verify that the serializer kept the instruction and its target.
+     * </p>
+     *
+     * @param version the XML version reported by the SAX provider.
+     * @throws Exception Thrown if serialization or reparsing fails.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"1.0", "1.1"})
+    void preservesProcessingInstructionWithoutData(final String version) throws Exception {
+        assumeFalse(AttackTestSupport.IS_ANDROID, "Android has no JDK serializer for US-ASCII output");
+        final Locator2Impl locator = new Locator2Impl();
+        locator.setXMLVersion(version);
+        final ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try (OutputStreamWriter writer = new OutputStreamWriter(output, StandardCharsets.US_ASCII)) {
+            final ValidationSerializer serializer = new ValidationSerializer(TransformerFactory.newInstance(), new StreamResult(writer));
+            serializer.setDocumentLocator(locator);
+            serializer.startDocument();
+            serializer.processingInstruction("format", null);
+            serializer.startElement("", "root", "root", new AttributesImpl());
+            serializer.endElement("", "root", "root");
+            serializer.endDocument();
+        }
+        final ByteArrayInputStream input = new ByteArrayInputStream(output.toByteArray());
+        final ProcessingInstruction instruction = assertInstanceOf(ProcessingInstruction.class,
+                SecureDocumentBuilderFactory.newNSDocumentBuilder().parse(input).getFirstChild());
+        assertEquals("format", instruction.getTarget());
+        assertEquals("", instruction.getData());
+    }
+
+    /**
      * Checks that the serializer throws a {@link SAXException} naming the transformer factory when the factory lacks SAX support.
      */
     @Test
@@ -469,6 +506,28 @@ class SecureValidatorTest {
         final ValidationSerializer serializer = new ValidationSerializer(factory, new StreamResult(new StringWriter()));
         final SAXException failure = assertThrows(SAXException.class, () -> serializer.startElement("", "root", "root", new AttributesImpl()));
         assertTrue(failure.getMessage().contains(NonSaxTransformerFactory.class.getName()), failure.getMessage());
+    }
+
+    /**
+     * Checks local names when a SAX provider reports an empty qualified name. The handler accepts every event, so only the serializer's
+     * encoding check can reject the name.
+     *
+     * @param element the element's local name.
+     * @param attribute the attribute's local name.
+     * @throws Exception Thrown if handler creation or writer cleanup fails.
+     */
+    @ParameterizedTest
+    @CsvSource({"caf\u00e9,id", "root,caf\u00e9"})
+    void rejectsUnencodableLocalNames(final String element, final String attribute) throws Exception {
+        final TestHandlerFactory factory = new TestHandlerFactory();
+        factory.handler = new UnflushedHandler();
+        final AttributesImpl attributes = new AttributesImpl();
+        attributes.addAttribute("", attribute, "", "CDATA", "value");
+        try (OutputStreamWriter writer = new OutputStreamWriter(new ByteArrayOutputStream(), StandardCharsets.US_ASCII)) {
+            final ValidationSerializer serializer = new ValidationSerializer(factory, new StreamResult(writer));
+            serializer.startDocument();
+            assertThrows(SAXException.class, () -> serializer.startElement("", element, "", attributes));
+        }
     }
 
     /**

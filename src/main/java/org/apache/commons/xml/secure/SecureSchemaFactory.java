@@ -82,6 +82,12 @@ import org.xml.sax.SAXNotSupportedException;
  * rejects attempts to write to the input file. Validation streams the augmented XML, so a failure can leave partial output.
  * </p>
  * <p>
+ * If you supply an {@link java.io.OutputStreamWriter} directly, the validator checks its encoding before writing element and attribute names,
+ * namespace prefixes and processing instructions. If the encoding cannot represent them, the validator throws {@link SAXException} even when
+ * the underlying serializer would let the writer silently replace characters. The serializer can use character references in text and attribute
+ * values. Other writers may hide their encoding from the validator.
+ * </p>
+ * <p>
  * For XML 1.1, the validator writes restricted characters, NEL (U+0085) and LINE SEPARATOR (U+2028) as character references. This preserves both
  * explicit and schema-defaulted attribute values when the output is parsed again. A literal restricted character would make the XML malformed,
  * and a literal NEL or LINE SEPARATOR in an attribute would become a space. See <em>Validation Output</em> in the Javadoc overview for examples.
