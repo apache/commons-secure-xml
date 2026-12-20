@@ -40,6 +40,11 @@ import javax.xml.transform.Source;
  * The three universal guarantees on {@link org.apache.commons.xml.secure} apply; StAX exposes no additional vectors beyond them.
  * </p>
  * <p>
+ * Setting Woodstox's {@value #WSTX_UNDECLARED_ENTITY_RESOLVER} property to {@code null} restores the default behavior for new readers.
+ * With entity replacement enabled, Woodstox reports undeclared entity references as errors. If a registered resolver returns
+ * {@code null}, the library's fallback supplies empty content by default.
+ * </p>
+ * <p>
  * This class is not itself an {@link XMLInputFactory}, so it inherits none of the static JAXP factory methods. A caller therefore cannot obtain an unsecured
  * factory through this class by calling a method such as {@code newDefaultFactory()}. The secure factories are instances of a nested, non-public wrapper class.
  * </p>
@@ -52,19 +57,14 @@ public final class SecureXMLInputFactory {
      * {@link XMLInputFactory} wrapper that installs a non-removable {@link FallbackIgnoreXMLResolver} floor on the delegate's entity-resolution hook so the
      * caller cannot remove it.
      * <p>
-     * The constructor installs the floor through {@code setXMLResolver}, which every implementation routes external resolution through (Woodstox fans it out to
-     * both its DTD-subset and entity resolvers). Woodstox keeps one hook outside that fan-out, {@value SecureXMLInputFactory#WSTX_UNDECLARED_ENTITY_RESOLVER},
-     * which is deliberately left empty: emptying the external subset leaves any entity it declared undeclared, and Woodstox then rejects the reference. The
-     * rejection is implementation-prescribed and keeps the resource unfetched, like the empty resolution the other implementations produce; a caller who wants
-     * those references resolved can still set the property, and their resolver lands behind a floor, as it does on every other resolver hook.
+     * The constructor installs the floor through {@code setXMLResolver}. Woodstox uses it for both the external DTD subset and declared external entities.
+     * Its optional resolver for undeclared entities is separate and remains unset until a caller supplies one.
      * </p>
      * <p>
-     * Every resolver-valued entry point ({@link #setXMLResolver(XMLResolver)}, {@code setProperty(XMLInputFactory.RESOLVER, ...)} and the Woodstox
-     * {@code com.ctc.wstx.*Resolver} keys) is routed uniformly: a caller who supplies their own {@link FallbackIgnoreXMLResolver} takes control and it is
-     * passed straight to the delegate; otherwise the caller's resolver is wrapped in a new floor installed on that hook, so the floor cannot be removed by
-     * dropping the resolver. This matters because Woodstox does not chain resolvers: when a resolver returns {@code null},
-     * {@code DefaultInputResolver} falls through to fetching the systemId URL itself, so a caller-set resolver that returns {@code null} must still land behind
-     * the floor. {@link #getXMLResolver()} and {@code getProperty} report the caller's resolver unwrapped.
+     * Each caller-supplied resolver is wrapped in a new floor unless the caller supplies a {@link FallbackIgnoreXMLResolver} directly.
+     * Clearing an external resolver keeps the floor in place because Woodstox's {@code DefaultInputResolver} can otherwise open the system ID itself.
+     * Clearing the optional undeclared-entity resolver restores Woodstox's default handling of those references.
+     * {@link #getXMLResolver()} and {@code getProperty} report the caller's resolver unwrapped.
      * </p>
      * <p>
      * The floor on a hook is replaced rather than mutated, which is what keeps each hook and each reader independent. Woodstox routes {@code setXMLResolver} to
@@ -224,10 +224,13 @@ public final class SecureXMLInputFactory {
          * Sets the resolver for the property {@code name}, keeping the caller-supplied resolver behind an ignore-all floor.
          *
          * @param name     The resolver-valued property being set.
-         * @param resolver The caller's resolver, or their own {@link FallbackIgnoreXMLResolver} to take control.
+         * @param resolver The caller's resolver, or {@code null} to clear it.
          */
         private void setResolverProperty(final String name, final XMLResolver resolver) {
-            if (resolver instanceof FallbackIgnoreXMLResolver) {
+            if (resolver == null && WSTX_UNDECLARED_ENTITY_RESOLVER.equals(name)) {
+                // An empty fallback would silently discard references that Woodstox normally rejects as undeclared.
+                delegate.setProperty(name, null);
+            } else if (resolver instanceof FallbackIgnoreXMLResolver) {
                 // The caller supplies their own floor: hand it to the delegate as-is.
                 delegate.setProperty(name, resolver);
             } else {
@@ -334,9 +337,8 @@ public final class SecureXMLInputFactory {
      * Applies capability-driven secure settings to any {@link XMLInputFactory} (StAX) on the classpath.
      *
      * <p>
-     * One recipe covers both the JDK Zephyr and Woodstox: the wrapper installs a non-removable {@link FallbackIgnoreXMLResolver} floor on
-     * every entity-resolution hook, leaving the standard {@code SUPPORT_DTD} / {@code IS_SUPPORTING_EXTERNAL_ENTITIES} defaults untouched; see the wrapper's
-     * Javadoc for the per-implementation hook routing.
+     * For both JDK Zephyr and Woodstox, the wrapper installs a non-removable {@link FallbackIgnoreXMLResolver} floor for external DTDs and entities.
+     * The standard {@code SUPPORT_DTD} and {@code IS_SUPPORTING_EXTERNAL_ENTITIES} defaults remain unchanged.
      * </p>
      *
      * @param factory The factory to secure; never {@code null}.
