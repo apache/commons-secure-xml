@@ -757,13 +757,27 @@ limitations under the License.
       <activation>
         <jdk>[11,)</jdk>
       </activation>
+      <properties>
+        <java11.testSourceDirectory>${project.basedir}/src/test/java11</java11.testSourceDirectory>
+      </properties>
       <build>
         <plugins>
-          <!-- Compile the src/test/java11 source root at release 11; the default test sources stay at release 8. -->
+          <!--
+            Keep the Java 8 and Java 11 test sources separate even when test-compile runs again after site.
+            The additional test source root registered for JXR remains on the project for the rest of the Maven invocation.
+          -->
           <plugin>
             <groupId>org.apache.maven.plugins</groupId>
             <artifactId>maven-compiler-plugin</artifactId>
             <executions>
+              <execution>
+                <id>default-testCompile</id>
+                <configuration>
+                  <compileSourceRoots>
+                    <compileSourceRoot>${project.build.testSourceDirectory}</compileSourceRoot>
+                  </compileSourceRoots>
+                </configuration>
+              </execution>
               <execution>
                 <id>testCompile-java11</id>
                 <phase>test-compile</phase>
@@ -773,8 +787,27 @@ limitations under the License.
                 <configuration>
                   <release>11</release>
                   <compileSourceRoots>
-                    <compileSourceRoot>${project.basedir}/src/test/java11</compileSourceRoot>
+                    <compileSourceRoot>${java11.testSourceDirectory}</compileSourceRoot>
                   </compileSourceRoots>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <!-- JXR reads the project's test source roots, so register the Java 11 directory when generating the site. -->
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>build-helper-maven-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>add-java11-tests-for-jxr</id>
+                <phase>pre-site</phase>
+                <goals>
+                  <goal>add-test-source</goal>
+                </goals>
+                <configuration>
+                  <sources>
+                    <source>${java11.testSourceDirectory}</source>
+                  </sources>
                 </configuration>
               </execution>
             </executions>
