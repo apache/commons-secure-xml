@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Enumeration;
 
@@ -120,14 +121,15 @@ final class ValidationSerializer extends XMLFilterImpl {
      * Creates a serializer for the validator's augmented SAX events. The identity handler only receives events. All parsing stays on the secure reader.
      *
      * @param factory the provider of the identity handler.
-     * @param result the original destination.
+     * @param writer the caller's writer, or {@code null} for a byte stream.
+     * @param writerCharset the caller's writer encoding, or {@code null} if unknown or writing to a byte stream.
      * @param xml11 whether the input document uses XML 1.1.
      * @return a fresh XML serializer.
      * @throws SAXException if the provider cannot create a SAX serializer.
      */
-    private static TransformerHandler newSerializer(final TransformerFactory factory, final StreamResult result, final boolean xml11) throws SAXException {
-        final String encoding = result.getWriter() instanceof OutputStreamWriter ? ((OutputStreamWriter) result.getWriter()).getEncoding() : null;
-        final Charset charset = encoding == null ? StandardCharsets.UTF_8 : Charset.forName(encoding);
+    private static TransformerHandler newSerializer(final TransformerFactory factory, final Writer writer, final Charset writerCharset, final boolean xml11)
+            throws SAXException {
+        final Charset charset = writerCharset == null ? StandardCharsets.UTF_8 : writerCharset;
         // Xalan 2.7.3 emits separate, illegal character references for a surrogate pair outside UTF-16 mode. Use the platform serializer when
         // the declaration must specify XML 1.1 or a writer requires an encoding other than UTF-8 or UTF-16.
         final boolean xalan = TransformerFactories.isXalan(factory);
@@ -148,11 +150,11 @@ final class ValidationSerializer extends XMLFilterImpl {
             }
             if (!usePlatform && xalan && utf8) {
                 transformer.setOutputProperty(OutputKeys.ENCODING, "UTF-16");
-                if (result.getWriter() != null) {
+                if (writer != null) {
                     // A caller-supplied Writer controls the actual byte encoding.
                     transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes");
                 }
-            } else if (encoding != null || xml11 && result.getWriter() == null) {
+            } else if (writerCharset != null || xml11 && writer == null) {
                 transformer.setOutputProperty(OutputKeys.ENCODING, charset.name());
             }
             return handler;
@@ -163,6 +165,12 @@ final class ValidationSerializer extends XMLFilterImpl {
 
     private final TransformerFactory factory;
     private Locator locator;
+
+    /**
+     * Checks literal markup only when the writer has a known encoding with a limited character repertoire.
+     */
+    private CharsetEncoder markupEncoder;
+
     private final NamespaceSupport namespaces = new NamespaceSupport();
     private boolean pending;
     private final StreamResult result;
@@ -184,8 +192,14 @@ final class ValidationSerializer extends XMLFilterImpl {
     private void beginOutput() throws SAXException {
         if (getContentHandler() == null) {
             final boolean xml11 = locator instanceof Locator2 && "1.1".equals(((Locator2) locator).getXMLVersion());
-            // Read the encoding for the XML declaration before Xml11Writer hides the caller's OutputStreamWriter.getEncoding().
-            final TransformerHandler serializer = newSerializer(factory, result, xml11);
+            // Use the same encoding for the XML declaration and the markup checks before Xml11Writer hides the caller's writer.
+            final Writer writer = result.getWriter();
+            final String encoding = writer instanceof OutputStreamWriter ? ((OutputStreamWriter) writer).getEncoding() : null;
+            final Charset charset = encoding == null ? null : Charset.forName(encoding);
+            if (charset != null && !charset.contains(StandardCharsets.UTF_8)) {
+                markupEncoder = charset.newEncoder();
+            }
+            final TransformerHandler serializer = newSerializer(factory, writer, charset, xml11);
             if (xml11) {
                 xml11Writer = new Xml11Writer(result);
                 serializer.setResult(new StreamResult(xml11Writer));
@@ -197,6 +211,37 @@ final class ValidationSerializer extends XMLFilterImpl {
                 super.setDocumentLocator(locator);
             }
             super.startDocument();
+        }
+    }
+
+    /**
+     * Checks whether the destination encoding can represent XML names and processing instructions.
+     *
+     * <p>
+     * Serializers differ in how they handle unencodable characters. Saxon can reject an unencodable name, while the JDK serializer can pass it
+     * through to an {@link OutputStreamWriter} that silently substitutes a question mark. For example, a US-ASCII writer can turn {@code <café/>}
+     * into malformed XML ({@code <caf?/>}) or change the data in {@code <?format café?>} without reporting an error.
+     * </p>
+     *
+     * <p>
+     * Checking the SAX events here gives callers a consistent {@link SAXException} across providers. The serializer can use character references
+     * in text and attribute values. XML names forbid references and processing instructions treat them as literal text.
+     * </p>
+     *
+     * @param value the name or processing instruction content to write.
+     * @param context the kind of markup to identify in the error message.
+     * @throws SAXException if the writer cannot encode the markup.
+     */
+    private void checkEncoding(final String value, final String context) throws SAXException {
+        if (markupEncoder == null) {
+            return;
+        }
+        final Charset charset = markupEncoder.charset();
+        // Java 8's X11 encoder requires an array-backed input buffer and can substitute '?' even when asked to report unmappable characters.
+        final boolean encodable = "x-COMPOUND_TEXT".equals(charset.name()) ? value.equals(new String(value.getBytes(charset), charset))
+                : markupEncoder.canEncode(value);
+        if (!encodable) {
+            throw new SAXException("Cannot encode " + context + " in " + charset.name());
         }
     }
 
@@ -244,16 +289,20 @@ final class ValidationSerializer extends XMLFilterImpl {
     @Override
     public void processingInstruction(final String target, final String data) throws SAXException {
         beginOutput();
+        // SAX permits null for absent data. The JDK serializer calls length() on the supplied string.
+        final String content = data == null ? "" : data;
+        checkEncoding(target, "processing instruction target");
+        checkEncoding(content, "processing instruction data");
         // An internal entity can introduce an actual NEL, LINE SEPARATOR or restricted character here. Reject it before Xml11Writer
         // turns it into a reference, which a parser would read as literal text inside a processing instruction.
-        if (xml11Writer != null && data != null) {
-            for (int i = 0; i < data.length(); i++) {
-                if (Xml11Writer.needsReference(data.charAt(i))) {
-                    throw new SAXException("Cannot preserve character 0x" + Integer.toHexString(data.charAt(i)) + " in an XML 1.1 processing instruction");
+        if (xml11Writer != null) {
+            for (int i = 0; i < content.length(); i++) {
+                if (Xml11Writer.needsReference(content.charAt(i))) {
+                    throw new SAXException("Cannot preserve character 0x" + Integer.toHexString(content.charAt(i)) + " in an XML 1.1 processing instruction");
                 }
             }
         }
-        super.processingInstruction(target, data);
+        super.processingInstruction(target, content);
     }
 
     @Override
@@ -269,15 +318,19 @@ final class ValidationSerializer extends XMLFilterImpl {
     @Override
     public void startElement(final String uri, final String localName, final String qName, final Attributes attributes) throws SAXException {
         beginElement();
+        checkEncoding(qName.isEmpty() ? localName : qName, "element name");
         AttributesImpl fixed = null;
         for (int i = 0; i < attributes.getLength(); i++) {
             final String attributeUri = attributes.getURI(i);
-            if (!attributeUri.isEmpty() && attributes.getQName(i).indexOf(':') < 0) {
+            String name = attributes.getQName(i);
+            if (!attributeUri.isEmpty() && name.indexOf(':') < 0) {
                 if (fixed == null) {
                     fixed = new AttributesImpl(attributes);
                 }
-                fixed.setQName(i, prefixFor(attributeUri) + ":" + attributes.getLocalName(i));
+                name = prefixFor(attributeUri) + ":" + attributes.getLocalName(i);
+                fixed.setQName(i, name);
             }
+            checkEncoding(name.isEmpty() ? attributes.getLocalName(i) : name, "attribute name");
         }
         pending = false;
         super.startElement(uri, localName, qName, fixed == null ? attributes : fixed);
@@ -286,6 +339,8 @@ final class ValidationSerializer extends XMLFilterImpl {
     @Override
     public void startPrefixMapping(final String prefix, final String uri) throws SAXException {
         beginElement();
+        // A namespace declaration can be the only occurrence of the prefix.
+        checkEncoding(prefix, "namespace prefix");
         namespaces.declarePrefix(prefix, uri);
         super.startPrefixMapping(prefix, uri);
     }

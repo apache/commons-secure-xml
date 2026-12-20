@@ -383,6 +383,12 @@ SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
     </pre>
       </div>
       <p>
+        When you supply an <code>OutputStreamWriter</code> directly, the validator checks which characters it can encode.
+        For example, a US-ASCII writer can preserve <code>caf&#233;</code> in text or an attribute value as <code>caf&amp;#233;</code>.
+        The validator throws <code>SAXException</code> for <code>&lt;caf&#233;/&gt;</code> or <code>&lt;?format caf&#233;?&gt;</code>
+        because XML names cannot contain character references and processing instructions treat them as literal text.
+      </p>
+      <p>
         The validator receives character values, so it cannot simply copy character references from the input.
         For XML 1.1, it writes references where a literal character would make the output invalid or change the value
         when another parser reads it. This applies to both explicit and defaulted attributes.
