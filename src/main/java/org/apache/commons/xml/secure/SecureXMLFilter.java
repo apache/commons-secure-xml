@@ -256,6 +256,18 @@ final class SecureXMLFilter extends XMLFilterImpl implements EntityResolver2, Er
     }
 
     /**
+     * Registers the filter for the parent's SAX callbacks. The transformer installs its own content handler on the parent
+     * and delivers the transformed events to the filter's content handler through the {@link SAXResult}.
+     *
+     * @param parent the reader supplying the input.
+     */
+    private void installParentHandlers(final XMLReader parent) {
+        parent.setEntityResolver(this);
+        parent.setDTDHandler(this);
+        parent.setErrorHandler(this);
+    }
+
+    /**
      * Builds the destination from the handlers registered for this parse. Without an explicit lexical handler, a content handler that implements
      * {@link LexicalHandler} receives lexical events as described by {@link SAXResult#setLexicalHandler(LexicalHandler)}.
      *
@@ -284,13 +296,18 @@ final class SecureXMLFilter extends XMLFilterImpl implements EntityResolver2, Er
     @Override
     public void parse(final InputSource input) throws SAXException, IOException {
         final SAXResult result = newResult();
-        if (getParent() == null) {
-            setParent(SecureSAXParserFactory.newXMLReader(overrideDefaultParser));
+        XMLReader parent = getParent();
+        if (parent == null) {
+            parent = SecureSAXParserFactory.newXMLReader(overrideDefaultParser);
+            setParent(parent);
+        } else {
+            // Another filter sharing this reader may have replaced the callbacks since setParent() or the previous parse.
+            installParentHandlers(parent);
         }
         try {
             // A self-driven parent needs no InputSource, so a caller may pass null here; most TrAX implementations dereference the one they get unchecked.
             // See: https://issues.apache.org/jira/browse/XALANJ-2851
-            transformer.transform(new SAXSource(getParent(), input != null ? input : new InputSource(NO_INPUT_SYSTEM_ID)), result);
+            transformer.transform(new SAXSource(parent, input != null ? input : new InputSource(NO_INPUT_SYSTEM_ID)), result);
         } catch (final TransformerException e) {
             // The parent reader's parse errors and the handler's own exceptions arrive wrapped; rethrow the original rather than nesting the hierarchies.
             final Throwable cause = e.getCause();
@@ -310,22 +327,13 @@ final class SecureXMLFilter extends XMLFilterImpl implements EntityResolver2, Er
     }
 
     /**
-     * Sets the parent reader that supplies the input to the transformation.
-     *
-     * <p>
-     * Wires the filter onto the new parent the way {@link XMLFilterImpl#setupParse()} would, minus the ContentHandler: the transformer owns the parent's
-     * content events and delivers the transformed stream to the caller's handler through a {@link SAXResult} instead. Wiring the parent here rather than per
-     * parse is enough because it is the filter that is installed, not the caller's callbacks, so a callback the caller sets afterward is still reached.
-     * </p>
+     * Registers the filter's callbacks immediately on a new parent. Passing {@code null} lets the next parse create a secure reader.
      */
     @Override
     public void setParent(final XMLReader parent) {
         super.setParent(parent);
-        // XMLFilterImpl tolerates a null parent, so do not wire one.
         if (parent != null) {
-            parent.setEntityResolver(this);
-            parent.setDTDHandler(this);
-            parent.setErrorHandler(this);
+            installParentHandlers(parent);
         }
     }
 

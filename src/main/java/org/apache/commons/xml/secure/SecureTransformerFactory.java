@@ -93,6 +93,12 @@ import org.xml.sax.XMLReader;
  * </p>
  *
  * <p>
+ * Filters returned by {@code newXMLFilter} can share a parent reader for successive parses. Configure callbacks on each filter.
+ * The filter registers itself as the parent's entity resolver, DTD handler and error handler when you set the parent and before each transformation.
+ * The transformer may then install its own DTD handler or error handler on the reader.
+ * </p>
+ *
+ * <p>
  * On an {@link XMLFilter} returned by {@code newXMLFilter}, the {@code http://xml.org/sax/properties/lexical-handler} property registers a
  * {@link org.xml.sax.ext.LexicalHandler} for the transformed output. You can set it before installing a parent reader or content handler. An explicit
  * handler takes precedence over a content handler that also implements {@code LexicalHandler}. Setting the property to {@code null} restores that fallback.

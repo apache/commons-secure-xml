@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -28,7 +29,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.StringReader;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 
 import javax.xml.XMLConstants;
@@ -43,6 +47,8 @@ import javax.xml.transform.stream.StreamSource;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.xml.sax.ContentHandler;
 import org.xml.sax.DTDHandler;
 import org.xml.sax.EntityResolver;
@@ -50,6 +56,7 @@ import org.xml.sax.ErrorHandler;
 import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
 import org.xml.sax.XMLFilter;
+import org.xml.sax.XMLReader;
 import org.xml.sax.ext.DefaultHandler2;
 import org.xml.sax.ext.EntityResolver2;
 import org.xml.sax.helpers.AttributesImpl;
@@ -69,14 +76,16 @@ class XMLFilterTest {
      * Parent reader that drives itself, the shape a caller hands the filter when the source document does not come from an {@code InputSource}.
      *
      * <p>
-     * Records the callbacks the filter wires onto it, and the {@code InputSource} it is driven with.
+     * Records the first registration of each callback because a TrAX provider can replace the handlers while reading the input.
      * </p>
      */
     private static final class SelfDrivenParent extends XMLFilterImpl {
 
-        final List<InputSource> parsed = new ArrayList<>();
+        final Map<Class<?>, Object> firstHandlers = new HashMap<>();
 
-        final List<Object> wired = new ArrayList<>();
+        Map<Class<?>, Object> handlersAtParse;
+
+        final List<InputSource> parsed = new ArrayList<>();
 
         @Override
         public boolean getFeature(final String name) {
@@ -91,6 +100,8 @@ class XMLFilterTest {
 
         @Override
         public void parse(final InputSource input) throws SAXException {
+            // Registrations made after input processing starts are too late for this parse.
+            handlersAtParse = new HashMap<>(firstHandlers);
             parsed.add(input);
             // Minimal well-formed document for the transformation to consume; no real parser behind this parent.
             final ContentHandler handler = getContentHandler();
@@ -101,20 +112,26 @@ class XMLFilterTest {
         }
 
         @Override
+        public void setContentHandler(final ContentHandler handler) {
+            firstHandlers.putIfAbsent(ContentHandler.class, handler);
+            super.setContentHandler(handler);
+        }
+
+        @Override
         public void setDTDHandler(final DTDHandler handler) {
-            wired.add(handler);
+            firstHandlers.putIfAbsent(DTDHandler.class, handler);
             super.setDTDHandler(handler);
         }
 
         @Override
         public void setEntityResolver(final EntityResolver resolver) {
-            wired.add(resolver);
+            firstHandlers.putIfAbsent(EntityResolver.class, resolver);
             super.setEntityResolver(resolver);
         }
 
         @Override
         public void setErrorHandler(final ErrorHandler handler) {
-            wired.add(handler);
+            firstHandlers.putIfAbsent(ErrorHandler.class, handler);
             super.setErrorHandler(handler);
         }
 
@@ -133,6 +150,8 @@ class XMLFilterTest {
     private static final String IDENTITY_XSLT = "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\">\n"
             + "  <xsl:template match=\"/\"><xsl:copy-of select=\".\"/></xsl:template>\n"
             + "</xsl:stylesheet>";
+
+    private static final String LABEL_DOCUMENT = "<!DOCTYPE root SYSTEM 'urn:labels'><root>&label;</root>";
 
     /**
      * Asserts no SAXException is buried beneath the thrown one, proving {@code parse} rethrows originals instead of re-wrapping them.
@@ -207,7 +226,7 @@ class XMLFilterTest {
         filter.setErrorHandler(AttackTestSupport.STRICT_REPORTER);
         final SAXException e = assertThrows(SAXException.class, () -> filter.parse(new InputSource(new StringReader("<root>"))));
         assertNotReWrapped(e);
-        // The parent is wired once, when it is set, so a repeated parse must still report to the caller's ErrorHandler.
+        // Reusing the parent after a failed parse must still report to the caller's ErrorHandler.
         assertNotReWrapped(assertThrows(SAXException.class, () -> filter.parse(new InputSource(new StringReader("<root>")))));
     }
 
@@ -304,6 +323,102 @@ class XMLFilterTest {
         assertEquals(SecureXMLFilter.NO_INPUT_SYSTEM_ID, substituted.getSystemId(), "the substituted InputSource must carry the placeholder system id");
     }
 
+    /**
+     * Checks that a filter can reuse the reader it created after a second filter borrowed that reader and failed during entity resolution.
+     * The first filter must still resolve the same document with its own resolver.
+     *
+     * @throws Exception if filter creation or either parse with the first filter fails.
+     */
+    @Test
+    void secureFilterReclaimsItsParentAfterFailedParse() throws Exception {
+        Assumptions.assumeFalse(AttackTestSupport.IS_ANDROID, "Android's Expat skips external DTDs");
+        final SAXTransformerFactory factory = SaxSurfaceTestSupport.secureFactory();
+        final Templates templates = factory.newTemplates(AttackTestSupport.streamSource(IDENTITY_XSLT));
+        final XMLFilter first = factory.newXMLFilter(templates);
+        first.setEntityResolver((publicId, systemId) -> new InputSource(new StringReader("<!ENTITY label 'original'>")));
+        assertEquals("original", filterAndCapture(first, LABEL_DOCUMENT));
+        final XMLReader parent = first.getParent();
+        assertNotNull(parent);
+        final XMLFilter second = factory.newXMLFilter(templates);
+        second.setParent(parent);
+        second.setErrorHandler(AttackTestSupport.STRICT_REPORTER);
+        final List<String> requests = new ArrayList<>();
+        second.setEntityResolver((publicId, systemId) -> {
+            requests.add(systemId);
+            throw new SAXException("Cannot supply the labels");
+        });
+        assertThrows(SAXException.class, () -> filterAndCapture(second, LABEL_DOCUMENT));
+        assertEquals(Collections.singletonList("urn:labels"), requests);
+        assertEquals("original", filterAndCapture(first, LABEL_DOCUMENT));
+        assertSame(parent, first.getParent());
+    }
+
+    /**
+     * Checks that a filter with no answer for an entity still gets the secure parent's empty replacement, even when another filter
+     * sharing the reader supplies text for the same entity. The surrounding text must survive both parses.
+     *
+     * @param decline whether to install a resolver that returns {@code null} or leave the filter without a resolver.
+     * @throws Exception if filter creation or parsing fails.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void secureFilterReclaimsParentFallback(final boolean decline) throws Exception {
+        Assumptions.assumeFalse(AttackTestSupport.IS_ANDROID, "Android's Expat skips external general entities");
+        final SAXTransformerFactory factory = SaxSurfaceTestSupport.secureFactory();
+        final Templates templates = factory.newTemplates(AttackTestSupport.streamSource(IDENTITY_XSLT));
+        final XMLReader parent = SecureSAXParserFactory.newNSXMLReader();
+        final XMLFilter filter = factory.newXMLFilter(templates);
+        filter.setParent(parent);
+        final List<String> requests = new ArrayList<>();
+        if (decline) {
+            filter.setEntityResolver((publicId, systemId) -> {
+                requests.add(systemId);
+                return null;
+            });
+        }
+        final XMLFilter other = factory.newXMLFilter(templates);
+        other.setParent(parent);
+        other.setEntityResolver((publicId, systemId) -> new InputSource(new StringReader("label")));
+        final String input = "<!DOCTYPE root [<!ENTITY label SYSTEM 'urn:label'>]><root>before-&label;-after</root>";
+        assertEquals("before-label-after", filterAndCapture(other, input));
+        assertEquals("before--after", filterAndCapture(filter, input));
+        assertEquals(decline ? Collections.singletonList("urn:label") : Collections.emptyList(), requests);
+    }
+
+    /**
+     * Clears the parent's callbacks or attaches a second filter between parses. Checks that the original filter reclaims all three callbacks
+     * before the parent starts parsing and leaves the content handler to the transformer.
+     * The self-driven parent also exercises the system ID overload without opening a resource.
+     *
+     * @param clear whether to clear the callbacks or replace them with another filter.
+     * @throws Exception if filter creation or parsing fails.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void secureFilterReinstallsParentCallbacks(final boolean clear) throws Exception {
+        final SAXTransformerFactory factory = SaxSurfaceTestSupport.secureFactory();
+        final XMLFilter filter = factory.newXMLFilter(AttackTestSupport.streamSource(IDENTITY_XSLT));
+        final SelfDrivenParent parent = new SelfDrivenParent();
+        filter.setParent(parent);
+        filter.setContentHandler(new DefaultHandler());
+        filter.parse((InputSource) null);
+
+        if (clear) {
+            parent.setEntityResolver(null);
+            parent.setDTDHandler(null);
+            parent.setErrorHandler(null);
+        } else {
+            factory.newXMLFilter(AttackTestSupport.streamSource(IDENTITY_XSLT)).setParent(parent);
+        }
+        parent.firstHandlers.clear();
+        filter.parse("urn:test:document");
+        assertEquals("urn:test:document", parent.parsed.get(1).getSystemId());
+        assertSame(filter, parent.handlersAtParse.get(EntityResolver.class));
+        assertSame(filter, parent.handlersAtParse.get(DTDHandler.class));
+        assertSame(filter, parent.handlersAtParse.get(ErrorHandler.class));
+        assertNotSame(filter, parent.handlersAtParse.get(ContentHandler.class));
+    }
+
     @Test
     void secureFilterRethrowsHandlerSAXException() throws Exception {
         final XMLFilter filter = SaxSurfaceTestSupport.secureFactory().newXMLFilter(AttackTestSupport.streamSource(IDENTITY_XSLT));
@@ -332,17 +447,50 @@ class XMLFilterTest {
 
     @Test
     void secureFilterRoutesEntityResolverToParent() throws Exception {
-        // setParent must wire the caller-set EntityResolver to the parent reader, chaining it onto the floor so a caller can opt a specific entity in.
+        // The filter forwards the caller's resolver to the secure parent so the caller can opt a specific entity in.
         Assumptions.assumeFalse(AttackTestSupport.IS_ANDROID, "Android's Expat does not resolve the external general entity here");
         final XMLFilter filter = SaxSurfaceTestSupport.secureFactory().newXMLFilter(AttackTestSupport.streamSource(IDENTITY_XSLT));
         filter.setEntityResolver((publicId, systemId) -> new InputSource(new StringReader("resolved-by-caller")));
         final String output = filterAndCapture(filter, entityPayload());
         assertTrue(output.contains("resolved-by-caller"), "caller-set EntityResolver should opt the external entity in through the parent");
         assertFalse(output.contains(AttackTestSupport.LEAKED_MARKER), "the real external resource must not be fetched");
-        // The parent is wired once, when it is set, so a repeated parse must still reach the caller's resolver.
+        // A second parse reuses the automatically created parent.
         final String repeated = filterAndCapture(filter, entityPayload());
         assertTrue(repeated.contains("resolved-by-caller"), "caller-set EntityResolver should still be reached on a repeated parse");
         assertFalse(repeated.contains(AttackTestSupport.LEAKED_MARKER), "the real external resource must not be fetched on a repeated parse");
+    }
+
+    /**
+     * Checks that each filter uses its own resolver when two filters take turns using one reader, directly or through a third filter.
+     * Registering the callbacks only in {@link XMLFilter#setParent(XMLReader)} made all three parses return the second filter's label.
+     *
+     * @param chained whether to insert another XML filter between the two filters and the shared reader.
+     * @throws Exception if filter creation or parsing fails.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void secureFiltersSharingParentUseOwnResolvers(final boolean chained) throws Exception {
+        Assumptions.assumeFalse(AttackTestSupport.IS_ANDROID, "Android's Expat skips external DTDs");
+        final SAXTransformerFactory factory = SaxSurfaceTestSupport.secureFactory();
+        final Templates templates = factory.newTemplates(AttackTestSupport.streamSource(IDENTITY_XSLT));
+        final XMLReader reader = SecureSAXParserFactory.newNSXMLReader();
+        final XMLReader parent;
+        if (chained) {
+            final XMLFilter intermediate = factory.newXMLFilter(templates);
+            intermediate.setParent(reader);
+            parent = intermediate;
+        } else {
+            parent = reader;
+        }
+        final XMLFilter first = factory.newXMLFilter(AttackTestSupport.streamSource(IDENTITY_XSLT));
+        final XMLFilter second = factory.newXMLFilter(templates);
+        first.setParent(parent);
+        second.setParent(parent);
+        first.setEntityResolver((publicId, systemId) -> new InputSource(new StringReader("<!ENTITY label 'A'>")));
+        second.setEntityResolver((publicId, systemId) -> new InputSource(new StringReader("<!ENTITY label 'B'>")));
+        assertEquals("A", filterAndCapture(first, LABEL_DOCUMENT));
+        assertEquals("B", filterAndCapture(second, LABEL_DOCUMENT));
+        assertEquals("A", filterAndCapture(first, LABEL_DOCUMENT));
     }
 
     /**
@@ -370,16 +518,26 @@ class XMLFilterTest {
         assertEquals("from-subset", AttackTestSupport.captureCharacters(filter, input));
     }
 
+    /**
+     * Checks that attaching a parent still registers the callbacks immediately and leaves its content handler for the transformer to set.
+     * Detaching the parent must allow the next parse to provision a new reader.
+     *
+     * @throws Exception if filter creation or parsing fails.
+     */
     @Test
     void secureFilterWiresCallbacksToParent() throws Exception {
-        // setParent must perform the XMLFilterImpl.setupParse wiring on the parent for the resolver, DTD and error callbacks (the ContentHandler is owned by
-        // the transformer). The wiring calls are asserted directly on a recording parent: which of them the implementation later consults or overwrites varies.
         final XMLFilter filter = SaxSurfaceTestSupport.secureFactory().newXMLFilter(AttackTestSupport.streamSource(IDENTITY_XSLT));
         final SelfDrivenParent parent = new SelfDrivenParent();
         filter.setParent(parent);
-        assertEquals("", filterAndCapture(filter, "<ignored/>"));
-        assertEquals(3, parent.wired.stream().filter(callback -> callback == filter).count(),
-                "setParent should wire the filter as the parent's EntityResolver, DTDHandler and ErrorHandler: " + parent.wired);
+        assertSame(filter, parent.getEntityResolver());
+        assertSame(filter, parent.getDTDHandler());
+        assertSame(filter, parent.getErrorHandler());
+        assertNull(parent.getContentHandler());
+        filter.setParent(null);
+        assertNull(filter.getParent());
+        assertEquals("fresh", filterAndCapture(filter, "<root>fresh</root>"));
+        assertInstanceOf(SecureXMLReader.class, filter.getParent());
+        assertTrue(parent.parsed.isEmpty());
     }
 
     @Test
