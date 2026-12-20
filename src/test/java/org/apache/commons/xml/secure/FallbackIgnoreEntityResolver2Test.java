@@ -26,6 +26,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.net.URI;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -91,6 +93,42 @@ class FallbackIgnoreEntityResolver2Test {
     }
 
     /**
+     * Creates an identity filter with an explicit parent so the test can select the parent's resolver callback.
+     *
+     * @return the filter with its parent attached.
+     * @throws Exception if filter or reader creation fails.
+     */
+    private static XMLFilter newFilter() throws Exception {
+        final String stylesheet = AttackTestSupport.xsltBody("<xsl:copy-of select='.'/>");
+        final XMLFilter filter = SaxSurfaceTestSupport.secureFactory().newXMLFilter(AttackTestSupport.streamSource(stylesheet));
+        filter.setParent(SecureSAXParserFactory.newNSXMLReader());
+        return filter;
+    }
+
+    /**
+     * Checks that a four-argument request supplies the same system identifier to a plain resolver and the empty fallback source.
+     *
+     * @param baseURI the base URI, or {@code null} if unavailable.
+     * @param systemId the system identifier supplied by the parser.
+     * @return the system identifier passed to the plain resolver.
+     * @throws Exception if resolution fails.
+     */
+    private static String resolveWithDecliningResolver(final String baseURI, final String systemId) throws Exception {
+        final List<String> requests = new ArrayList<>();
+        final FallbackIgnoreEntityResolver2 floor = new FallbackIgnoreEntityResolver2((publicId, id) -> {
+            assertEquals("public", publicId);
+            requests.add(id);
+            return null;
+        });
+        final InputSource empty = floor.resolveEntity("name", "public", baseURI, systemId);
+        final String resolved = empty.getSystemId();
+        assertEquals(Collections.singletonList(resolved), requests);
+        assertEquals("public", empty.getPublicId());
+        assertEquals(-1, empty.getByteStream().read());
+        return resolved;
+    }
+
+    /**
      * Checks that the empty fallback source carries the same system identifier passed to the plain resolver.
      *
      * <p>
@@ -105,7 +143,7 @@ class FallbackIgnoreEntityResolver2Test {
      * </p>
      *
      * <p>
-     * Without a base URI, both callback signatures must still escape spaces in absolute system identifiers and preserve existing escapes.
+     * Without a base URI, the wrapper must still escape spaces in absolute system identifiers and preserve existing escapes.
      * Direct calls also exercise malformed URIs and {@code #part} to check defensive handling. XML forbids fragments in system identifiers.
      * </p>
      *
@@ -169,40 +207,30 @@ class FallbackIgnoreEntityResolver2Test {
         "urn:example:document, info.dtd, info.dtd",
         ", file:/my info.dtd, file:/my%20info.dtd",
         ", jar:file:/my%20lib.jar!/a b/doc.dtd, jar:file:/my%20lib.jar!/a%20b/doc.dtd",
-        ", my info.dtd, my info.dtd"
+        ", bad%XX.dtd, bad%XX.dtd",
+        ",,"
     })
     void absolutizesSystemIdsForPlainResolversAndFallback(final String baseURI, final String systemId, final String expected) throws Exception {
-        final List<String> requests = new ArrayList<>();
-        final FallbackIgnoreEntityResolver2 floor = new FallbackIgnoreEntityResolver2((publicId, id) -> {
-            requests.add(id);
-            return null;
-        });
-        final InputSource empty = floor.resolveEntity("name", "public", baseURI, systemId);
-        assertEquals(Collections.singletonList(expected), requests);
-        assertEquals(expected, empty.getSystemId());
-        assertEquals("public", empty.getPublicId());
-        assertEquals(-1, empty.getByteStream().read());
-        if (baseURI == null) {
-            requests.clear();
-            assertEquals(expected, floor.resolveEntity("public", systemId).getSystemId());
-            assertEquals(Collections.singletonList(expected), requests);
-        }
+        assertEquals(expected, resolveWithDecliningResolver(baseURI, systemId));
     }
 
     /**
-     * Checks that an absolute system identifier or base URI suffices for a redirect. A schema resolver may supply an in-memory DTD
-     * with an absolute location even when the application cannot read its working directory.
+     * Checks that resolution avoids the working directory when the location is already absolute or no usable reference is available.
+     * A schema resolver may supply an in-memory DTD with an absolute location even when the application cannot read its working directory.
      *
      * @param baseURI the base URI supplied by the resolver.
      * @param systemId the system identifier supplied by the resolver.
-     * @param expected the resolved identifier.
+     * @param expected the resolved identifier, or {@code null} if resolution is impossible.
      */
     @ParameterizedTest
     @Tag("sax")
     @CsvSource({
         ", https://example.test/names.dtd, https://example.test/names.dtd",
         "https://example.test/dtd/, names.dtd, https://example.test/dtd/names.dtd",
-        "jar:file:/lib/a.jar!/dtd/, names.dtd, jar:file:/lib/a.jar!/dtd/names.dtd"
+        "jar:file:/lib/a.jar!/dtd/, names.dtd, jar:file:/lib/a.jar!/dtd/names.dtd",
+        "urn:example:document, names.dtd,",
+        ", bad%XX.dtd,",
+        ",,"
     })
     void avoidsUnnecessaryDefaultBaseLookup(final String baseURI, final String systemId, final String expected) {
         assertEquals(expected, FallbackIgnoreEntityResolver2.absoluteSystemId(baseURI, systemId, () -> fail("Unexpected working directory lookup")));
@@ -236,10 +264,7 @@ class FallbackIgnoreEntityResolver2Test {
     @Tag("trax")
     void followsFilterResolverFeatureChanges() throws Exception {
         assumeFalse(AttackTestSupport.IS_ANDROID, "Android's Expat skips external DTDs");
-        final String stylesheet = AttackTestSupport.xsltBody("<xsl:copy-of select='.'/>");
-        final XMLFilter filter = SaxSurfaceTestSupport.secureFactory().newXMLFilter(AttackTestSupport.streamSource(stylesheet));
-        filter.setParent(SecureSAXParserFactory.newNSXMLReader());
-        assertResolverFeatureChanges(filter);
+        assertResolverFeatureChanges(newFilter());
     }
 
     /**
@@ -272,6 +297,22 @@ class FallbackIgnoreEntityResolver2Test {
     }
 
     /**
+     * Checks that denied access to {@code user.dir} leaves the absolute identifier unavailable.
+     *
+     * <p>
+     * A plain resolver can still supply the DTD from memory using the original identifier. Letting the lookup exception escape would
+     * prevent the parser from reaching the resolver or the empty fallback.
+     * </p>
+     */
+    @Test
+    @Tag("sax")
+    void handlesDeniedWorkingDirectoryAccess() {
+        assertNull(FallbackIgnoreEntityResolver2.absoluteSystemId(null, "test file.dtd", () -> {
+            throw new SecurityException("Cannot read user.dir");
+        }));
+    }
+
+    /**
      * Checks that an extended resolver controls the mapping from a literal reference to an input source.
      *
      * <p>
@@ -286,7 +327,7 @@ class FallbackIgnoreEntityResolver2Test {
      */
     @ParameterizedTest
     @Tag("sax")
-    @CsvSource({"name, jar:file:/lib/a.jar!/dir/doc.xml", ","})
+    @CsvSource({"name, jar:file:/lib/a.jar!/dir/doc.xml", "name, catalog/doc.xml", "name, ''", ","})
     void preservesExtendedResolverArgumentsAndResult(final String entityName, final String baseURI) throws Exception {
         final InputSource supplied = new InputSource("file:/mapped.dtd");
         final FallbackIgnoreEntityResolver2 floor = new FallbackIgnoreEntityResolver2(new DefaultHandler2() {
@@ -345,11 +386,83 @@ class FallbackIgnoreEntityResolver2Test {
         }
     }
 
+    /**
+     * Checks that a two-argument request preserves relative identifiers and escapes spaces in absolute ones.
+     *
+     * <p>
+     * The JDK can pass a literal such as {@code parts/inner names.ent} for a parameter entity declared in an external DTD.
+     * This callback has no base URI argument, so resolving against the working directory could identify an unrelated local file.
+     * </p>
+     *
+     * @param systemId the identifier supplied by the parser.
+     * @param expected the identifier passed to the plain resolver and used for the empty fallback.
+     * @throws Exception if resolution fails.
+     */
+    @ParameterizedTest
+    @Tag("sax")
+    @CsvSource({
+        "parts/inner names.ent, parts/inner names.ent",
+        "parts/names.ent, parts/names.ent",
+        "file:/my info.dtd, file:/my%20info.dtd",
+        "jar:file:/my%20lib.jar!/a b/doc.dtd, jar:file:/my%20lib.jar!/a%20b/doc.dtd",
+        "bad%XX.dtd, bad%XX.dtd",
+        ","
+    })
+    void preservesTwoArgumentSystemId(final String systemId, final String expected) throws Exception {
+        final List<String> requests = new ArrayList<>();
+        final FallbackIgnoreEntityResolver2 floor = new FallbackIgnoreEntityResolver2((publicId, id) -> {
+            requests.add(id);
+            return null;
+        });
+        assertEquals(expected, floor.resolveEntity("public", systemId).getSystemId());
+        assertEquals(Collections.singletonList(expected), requests);
+    }
+
+    /**
+     * Checks that a plain resolver receives an absolute file URI when a four-argument request lacks an absolute base URI.
+     *
+     * <p>
+     * {@link EntityResolver2} specifies an absolute or {@code null} base URI. The {@code null} case checks compatibility with the JDK parser and
+     * Apache Xerces for a stream without a system identifier. The empty and relative cases check defensive handling of bases outside that contract.
+     * Compare paths to allow equivalent spellings such as {@code file:/} and {@code file:///} without consulting the file system for the DTD.
+     * </p>
+     *
+     * @param baseURI the missing, empty or relative document location.
+     * @param systemId the entity reference, which may already contain escapes.
+     * @param expectedPath the resulting file path relative to the working directory.
+     * @throws Exception if resolution fails.
+     */
+    @ParameterizedTest
+    @Tag("sax")
+    @CsvSource({
+        ", my info.dtd, my info.dtd",
+        "'', my%20info.dtd, my info.dtd",
+        "catalog/, info.dtd, catalog/info.dtd",
+        "my docs/doc.xml, sub/../my%20info.dtd, my docs/my info.dtd",
+        "catalog/doc.xml, ../my info.dtd, my info.dtd"
+    })
+    void resolvesAgainstWorkingDirectory(final String baseURI, final String systemId, final String expectedPath) throws Exception {
+        final String resolved = resolveWithDecliningResolver(baseURI, systemId);
+        assertEquals(Paths.get(expectedPath).toAbsolutePath(), Paths.get(URI.create(resolved)));
+    }
+
+    /**
+     * Checks that a working directory URI without a trailing slash retains its last path segment.
+     * {@link java.nio.file.Path#toUri()} can omit the slash when the directory is unavailable.
+     */
+    @Test
+    @Tag("sax")
+    void resolvesAgainstWorkingDirectoryWithoutTrailingSlash() {
+        assertEquals("file:///work/my%20project/info.dtd",
+                FallbackIgnoreEntityResolver2.absoluteSystemId(null, "info.dtd", () -> URI.create("file:///work/my%20project")));
+    }
+
     @Test
     void resolvesDelegatesAndAllFallbackPaths() throws Exception {
         final FallbackIgnoreEntityResolver2 floor = new FallbackIgnoreEntityResolver2(null);
         assertEquals("https://example.test/base/entity.dtd", floor.resolveEntity("name", "public", "https://example.test/base/", "entity.dtd").getSystemId());
-        assertEquals("entity.dtd", floor.resolveEntity("name", "public", "not a URI/doc.xml", "entity.dtd").getSystemId());
+        final InputSource empty = floor.resolveEntity("name", "public", "my docs/doc.xml", "entity.dtd");
+        assertEquals(Paths.get("my docs", "entity.dtd").toAbsolutePath(), Paths.get(URI.create(empty.getSystemId())));
         assertNotNull(floor.resolveEntity("public", null));
         final InputSource expected = new InputSource();
         final EntityResolver plain = (publicId, systemId) -> expected;
@@ -371,5 +484,64 @@ class FallbackIgnoreEntityResolver2Test {
         } finally {
             System.clearProperty(SecureException.THROW_ON_UNRESOLVED);
         }
+    }
+
+    /**
+     * Checks that a plain resolver on a filter receives the same DTD location with either parent callback.
+     *
+     * <p>
+     * With the feature disabled, the parser expands the system identifier. With it enabled, the filter receives the literal and a {@code null} base URI,
+     * so the filter must expand the identifier before forwarding the request. The input has no system ID in either case.
+     * </p>
+     *
+     * @param enabled whether the parent should call the four-argument resolver.
+     * @throws Exception if filter creation, parsing or transformation fails.
+     */
+    @ParameterizedTest
+    @Tag("trax")
+    @ValueSource(booleans = {false, true})
+    void resolvesFilterDtdWithoutDocumentSystemId(final boolean enabled) throws Exception {
+        assumeFalse(AttackTestSupport.IS_ANDROID, "Android's Expat skips external DTDs");
+        final XMLFilter filter = newFilter();
+        filter.setFeature(USE_ENTITY_RESOLVER2, enabled);
+        filter.setEntityResolver((publicId, systemId) -> {
+            assertEquals(Paths.get("test file.dtd").toAbsolutePath(), Paths.get(URI.create(systemId)));
+            return AttackTestSupport.inputSource("<!ENTITY message 'resolved'>");
+        });
+        final InputSource input = AttackTestSupport.inputSource("<!DOCTYPE root SYSTEM 'test file.dtd'><root>&message;</root>");
+        assertEquals("resolved", AttackTestSupport.captureCharacters(filter, input));
+    }
+
+    /**
+     * Checks that a nested parameter entity stays relative to its declaring DTD with either SAX callback.
+     *
+     * <p>
+     * With {@code use-entity-resolver2} disabled, the JDK can report the literal while Apache Xerces supplies the absolute URL.
+     * A resolver that knows the DTD location can handle either form unless the wrapper has already changed the literal into a local file URL.
+     * </p>
+     *
+     * @param enabled whether to use the four-argument callback.
+     * @throws Exception if configuration or parsing fails.
+     */
+    @ParameterizedTest
+    @Tag("sax")
+    @ValueSource(booleans = {false, true})
+    void resolvesNestedParameterEntity(final boolean enabled) throws Exception {
+        assumeFalse(AttackTestSupport.IS_ANDROID, "Android's Expat skips external DTDs");
+        final XMLReader reader = SecureSAXParserFactory.newNSXMLReader();
+        reader.setFeature(USE_ENTITY_RESOLVER2, enabled);
+        final String dtd = "https://example.test/forms/sample.dtd";
+        final String nested = "https://example.test/forms/parts/inner%20names.ent";
+        reader.setEntityResolver((publicId, systemId) -> {
+            if (dtd.equals(systemId)) {
+                final InputSource source = AttackTestSupport.inputSource("<!ENTITY % names SYSTEM 'parts/inner names.ent'>%names;");
+                source.setSystemId(dtd);
+                return source;
+            }
+            assertEquals(nested, enabled ? systemId : URI.create(dtd).resolve(systemId.replace(" ", "%20")).toString());
+            return AttackTestSupport.inputSource("<!ENTITY message 'resolved'>");
+        });
+        final InputSource input = AttackTestSupport.inputSource("<!DOCTYPE root SYSTEM '" + dtd + "'><root>&message;</root>");
+        assertEquals("resolved", AttackTestSupport.captureCharacters(reader, input));
     }
 }

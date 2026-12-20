@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.net.URL;
+import java.nio.file.Paths;
 import java.util.stream.Stream;
 
 import javax.xml.XMLConstants;
@@ -184,16 +185,28 @@ class EntityResolverFloorTest {
     }
 
     /**
-     * Supplies relative DTD references for which {@link java.net.URI#resolve(java.net.URI)} can lose part of the URL.
+     * Supplies relative DTD references for plain DOM and SAX entity resolvers.
+     *
+     * <p>
+     * With no system ID on the document, the JDK and Apache Xerces pass an absolute file URL ending in {@code test%20file.dtd} to a plain
+     * {@link EntityResolver}. The wrapper used to forward the literal {@code test file.dtd} from the four-argument callback because the parser
+     * supplied no base URI. The resolver supplies the DTD in memory, so the file need not exist.
+     * </p>
+     *
+     * <p>
      * Under <a href="https://www.rfc-editor.org/rfc/rfc3986.html#section-5.2.2">RFC 3986, section 5.2.2</a>, an empty reference keeps the document path
      * and query, a query alone replaces just the query, and adjacent slashes preserve an empty path segment. For an opaque {@code jar:} base,
      * the wrapper must resolve the reference within the archive.
+     * </p>
      *
-     * @return the document URI, DTD system literal and absolute system identifier expected by the resolver.
+     * @return the document URI (possibly {@code null}), DTD system literal and absolute system identifier expected by the resolver.
      */
     static Stream<Arguments> relativeDtds() {
         final String document = "https://example.test/book/doc.xml?v=1";
+        // Calling Path.toUri() on the DTD itself would append a slash if a directory happened to have that name.
+        final String directory = Paths.get("").toUri().toString();
         return Stream.of(
+                Arguments.of(null, "test file.dtd", (directory.endsWith("/") ? directory : directory + "/") + "test%20file.dtd"),
                 Arguments.of(document, "", document),
                 Arguments.of(document, "?v=2", "https://example.test/book/doc.xml?v=2"),
                 Arguments.of(document, "a//info.dtd", "https://example.test/book/a//info.dtd"),
@@ -279,7 +292,7 @@ class EntityResolverFloorTest {
      * archive because {@link java.net.URI#resolve(java.net.URI)} leaves the reference unchanged for an opaque {@code jar:} base.
      * </p>
      *
-     * @param baseURI the document URI.
+     * @param baseURI the document URI, or {@code null} for an input without a system ID.
      * @param reference the DTD system literal.
      * @param expected the absolute DTD URL.
      * @throws Exception If parsing fails.
@@ -357,7 +370,7 @@ class EntityResolverFloorTest {
      * {@code dir%201//info%202.dtd} for this DTD. The wrapper must preserve the existing {@code %20} and the empty path segment to identify the same JAR entry.
      * </p>
      *
-     * @param baseURI the document URI.
+     * @param baseURI the document URI, or {@code null} for an input without a system ID.
      * @param reference the DTD system literal.
      * @param expected the absolute DTD URL.
      * @throws Exception If parsing fails.

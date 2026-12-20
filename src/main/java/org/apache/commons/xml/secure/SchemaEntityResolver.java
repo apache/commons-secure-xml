@@ -18,7 +18,6 @@
 package org.apache.commons.xml.secure;
 
 import java.io.StringReader;
-import java.nio.file.Paths;
 
 import javax.xml.XMLConstants;
 
@@ -46,8 +45,7 @@ final class SchemaEntityResolver extends DefaultHandler2 {
         // SAX has no separate base URI. Resolve the returned ID against its own base so nested references follow the mapping.
         final String systemId = input.getSystemId();
         if (systemId != null && !systemId.isEmpty()) {
-            // Match the JDK and Xerces without accessing the working directory for an absolute ID or an absolute base.
-            source.setSystemId(FallbackIgnoreEntityResolver2.absoluteSystemId(input.getBaseURI(), systemId, () -> Paths.get("").toUri()));
+            source.setSystemId(FallbackIgnoreEntityResolver2.absoluteSystemId(input.getBaseURI(), systemId, FallbackIgnoreEntityResolver2.WORKING_DIRECTORY));
         }
         source.setCharacterStream(input.getCharacterStream());
         if (source.getCharacterStream() != null) {

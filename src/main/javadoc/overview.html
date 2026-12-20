@@ -545,8 +545,22 @@ builder.setEntityResolver((publicId, systemId) -&gt; ALLOWED.contains(systemId) 
     </pre>
       </div>
       <p>
-        A plain <code>EntityResolver</code> receives a single system identifier. When the parser supplies a base URI, the wrapper resolves
-        relative references before calling the resolver. For example, against <code>https://example.test/book/doc.xml?v=1</code>,
+        SAX requires the parser to resolve a URL fully before passing it to
+        {@link org.xml.sax.EntityResolver#resolveEntity(String, String) EntityResolver.resolveEntity}. The four-argument
+        {@link org.xml.sax.ext.EntityResolver2#resolveEntity(String, String, String, String) EntityResolver2.resolveEntity} callback
+        allows a relative system identifier and specifies an absolute or <code>null</code> base URI. When reading from a stream, you can
+        supply an explicit base with {@link org.xml.sax.InputSource#setSystemId(String) InputSource.setSystemId}.
+      </p>
+      <p>
+        SAX does not specify a default base URI. <a href="https://www.rfc-editor.org/rfc/rfc3986.html#section-5.1.4">RFC 3986, section 5.1.4</a>
+        leaves that choice to the application. If the four-argument callback supplies a <code>null</code> base URI, the wrapper uses the working
+        directory when calling a plain <code>EntityResolver</code>. This matches the JDK parser and Apache Xerces. For example,
+        <code>test file.dtd</code> becomes an absolute <code>file:</code> URL ending in <code>test%20file.dtd</code>. As a defensive measure,
+        the wrapper also resolves a relative base URI against the working directory first. If the runtime denies access to that directory,
+        the resolver receives the original identifier.
+      </p>
+      <p>
+        With <code>https://example.test/book/doc.xml?v=1</code> as the base,
         <code>?v=2</code> changes only the query, an empty reference keeps the original URI, and <code>a//info.dtd</code> resolves to
         <code>https://example.test/book/a//info.dtd</code>. The empty path segment can matter when matching an allowed resource.
       </p>
@@ -554,7 +568,9 @@ builder.setEntityResolver((publicId, systemId) -&gt; ALLOWED.contains(systemId) 
         For an <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/org/xml/sax/ext/EntityResolver2.html"><code>EntityResolver2</code></a>,
         the parser selects the callback. With <code>http://xml.org/sax/features/use-entity-resolver2</code> enabled, the four-argument
         <code>resolveEntity</code> receives the base URI and system identifier separately. When the feature is disabled or unsupported,
-        the parser uses the two-argument callback. XML filters created by {@link org.apache.commons.xml.secure.SecureTransformerFactory}
+        the parser uses the two-argument callback. If the parser passes a relative identifier on that callback, the wrapper preserves it.
+        The identifier may be relative to an external DTD whose location the callback omits.
+        XML filters created by {@link org.apache.commons.xml.secure.SecureTransformerFactory}
         forward the parent reader's choice and any <code>getExternalSubset</code> request. Returning <code>null</code> from
         <code>getExternalSubset</code> means there is no extra DTD subset to add.
       </p>
