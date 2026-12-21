@@ -93,6 +93,11 @@ import org.xml.sax.XMLReader;
  * </p>
  *
  * <p>
+ * On Java 14 and later, the {@link TemplatesHandler} and {@link TransformerHandler} wrappers forward each {@code ContentHandler.declaration}
+ * callback they receive to the provider's handler, preserving the XML version, encoding and standalone values.
+ * </p>
+ *
+ * <p>
  * Filters returned by {@code newXMLFilter} can share a parent reader for successive parses. Configure callbacks on each filter.
  * The filter registers itself as the parent's entity resolver, DTD handler and error handler when you set the parent and before each transformation.
  * The transformer may then install its own DTD handler or error handler on the reader.

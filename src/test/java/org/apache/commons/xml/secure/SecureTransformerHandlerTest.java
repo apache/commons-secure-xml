@@ -20,9 +20,15 @@ package org.apache.commons.xml.secure;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.StringWriter;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 
+import javax.xml.transform.Result;
+import javax.xml.transform.Transformer;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.URIResolver;
 import javax.xml.transform.sax.SAXTransformerFactory;
@@ -31,11 +37,59 @@ import javax.xml.transform.stream.StreamResult;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.xml.sax.ext.DefaultHandler2;
 import org.xml.sax.helpers.AttributesImpl;
 import org.xml.sax.helpers.LocatorImpl;
 
 @Tag("trax")
 class SecureTransformerHandlerTest {
+
+    /**
+     * Counts XML declarations and optionally rejects them with the supplied exception.
+     */
+    private static final class DeclarationHandler extends DefaultHandler2 implements TransformerHandler {
+
+        private int declarationCount;
+        private final IllegalStateException failure;
+        private final Transformer transformer;
+
+        DeclarationHandler(final Transformer transformer, final IllegalStateException failure) {
+            this.transformer = transformer;
+            this.failure = failure;
+        }
+
+        public void declaration(final String version, final String encoding, final String standalone) {
+            declarationCount++;
+            assertEquals("1.1", version);
+            assertEquals("UTF-16", encoding);
+            assertEquals("no", standalone);
+            if (failure != null) {
+                throw failure;
+            }
+        }
+
+        @Override
+        public String getSystemId() {
+            return fail("Unexpected call to getSystemId()");
+        }
+
+        @Override
+        public Transformer getTransformer() {
+            return transformer;
+        }
+
+        @Override
+        public void setResult(final Result result) {
+            fail("Unexpected call to setResult(Result)");
+        }
+
+        @Override
+        public void setSystemId(final String systemId) {
+            fail("Unexpected call to setSystemId(String)");
+        }
+    }
 
     @Test
     void adoptsAResolverTheHandlersTransformerCarries() throws Exception {
@@ -77,5 +131,26 @@ class SecureTransformerHandlerTest {
         handler.endDocument();
         assertEquals("system", handler.getSystemId());
         assertInstanceOf(SecureTransformer.class, handler.getTransformer());
+    }
+
+    /**
+     * Checks that the transformer handler receives the XML declaration exactly once and that any unchecked exception reaches the caller unchanged.
+     *
+     * @param reject Whether the provider rejects the declaration.
+     * @throws Exception If the transformer cannot be created or the callback fails unexpectedly.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void forwardsXmlDeclarationAndPropagatesFailure(final boolean reject) throws Exception {
+        final Method declaration = SaxSurfaceTestSupport.declarationMethod();
+        final IllegalStateException failure = reject ? new IllegalStateException("declaration") : null;
+        final DeclarationHandler delegate = new DeclarationHandler(TransformerFactory.newInstance().newTransformer(), failure);
+        final TransformerHandler handler = new SecureTransformerHandler(delegate, null, null, false);
+        if (reject) {
+            assertSame(failure, assertThrows(InvocationTargetException.class, () -> declaration.invoke(handler, "1.1", "UTF-16", "no")).getCause());
+        } else {
+            declaration.invoke(handler, "1.1", "UTF-16", "no");
+        }
+        assertEquals(1, delegate.declarationCount);
     }
 }

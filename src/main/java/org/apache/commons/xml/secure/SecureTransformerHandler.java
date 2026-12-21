@@ -76,6 +76,18 @@ final class SecureTransformerHandler implements TransformerHandler {
         delegate.comment(ch, start, length);
     }
 
+    /**
+     * Forwards the XML declaration to the transformer handler on Java 14 and later.
+     *
+     * @param version The XML version.
+     * @param encoding The declared encoding.
+     * @param standalone The standalone declaration.
+     * @throws SAXException if the handler rejects the declaration.
+     * @since 1.1.2
+     */
+    public void declaration(final String version, final String encoding, final String standalone) throws SAXException {
+        ContentHandlers.declaration(delegate, version, encoding, standalone);
+    }
 
     @Override
     public void endCDATA() throws SAXException {

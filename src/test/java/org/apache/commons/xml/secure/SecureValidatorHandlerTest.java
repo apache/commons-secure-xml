@@ -32,6 +32,8 @@ import javax.xml.validation.ValidatorHandler;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.w3c.dom.ls.LSResourceResolver;
 import org.xml.sax.Attributes;
 import org.xml.sax.ContentHandler;
@@ -50,6 +52,14 @@ class SecureValidatorHandlerTest {
      * Minimal recording ValidatorHandler used to verify forwarding without triggering real validation.
      */
     private static final class RecordingValidatorHandler extends ValidatorHandler {
+
+        int declarationCount;
+
+        String declarationVersion;
+
+        String declarationEncoding;
+
+        String declarationStandalone;
 
         boolean startDocumentCalled;
 
@@ -133,6 +143,13 @@ class SecureValidatorHandlerTest {
             charactersChars = ch.clone();
             charactersStart = start;
             charactersLength = length;
+        }
+
+        public void declaration(final String version, final String encoding, final String standalone) {
+            declarationCount++;
+            declarationVersion = version;
+            declarationEncoding = encoding;
+            declarationStandalone = standalone;
         }
 
         @Override
@@ -424,6 +441,26 @@ class SecureValidatorHandlerTest {
         assertTrue(delegate.charactersCalled);
         assertEquals(0, delegate.charactersStart);
         assertEquals(2, delegate.charactersLength);
+    }
+
+    /**
+     * Checks that the validator receives the declaration exactly once, including null values for omitted fields, even without a downstream handler.
+     *
+     * @param version The XML version.
+     * @param encoding The declared encoding.
+     * @param standalone The standalone declaration.
+     * @throws Exception If the callback cannot be delivered.
+     */
+    @ParameterizedTest
+    @CsvSource({"1.0,UTF-8,yes", "1.1,,no", "1.0,UTF-16,", ",,"})
+    void forwardsDeclaration(final String version, final String encoding, final String standalone) throws Exception {
+        final RecordingValidatorHandler delegate = new RecordingValidatorHandler();
+        final ValidatorHandler handler = new SecureValidatorHandler(delegate);
+        SaxSurfaceTestSupport.declarationMethod().invoke(handler, version, encoding, standalone);
+        assertEquals(1, delegate.declarationCount);
+        assertEquals(version, delegate.declarationVersion);
+        assertEquals(encoding, delegate.declarationEncoding);
+        assertEquals(standalone, delegate.declarationStandalone);
     }
 
     @Test

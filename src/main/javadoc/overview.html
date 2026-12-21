@@ -274,6 +274,13 @@ SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
       <h2>Wrappers, not the Original Factories</h2>
       <p>A returned factory usually wraps the underlying JAXP implementation, so callers cannot rely on casting it to the provider's class.
         Wrappers delegate features, properties, and attributes to the provider subject to the documented security settings.</p>
+      <p>
+        The <a href="https://docs.oracle.com/en/java/javase/14/docs/api/java.xml/org/xml/sax/ContentHandler.html">Java SE 14 API specification</a>
+        introduced the SAX default method <code>ContentHandler.declaration(String, String, String)</code> for reporting XML declarations.
+        On Java 14 and later, the <code>TemplatesHandler</code>, <code>TransformerHandler</code> and <code>ValidatorHandler</code> wrappers
+        forward this callback to the provider's handler only when the SAX event source reports a declaration. They pass the XML version,
+        encoding and standalone values unchanged, including <code>null</code> for omitted values. Earlier Java versions lack this callback.
+      </p>
       <p>When validating a <code>StreamSource</code> into a <code>StreamResult</code>, the library also checks for data loss during serialization.
         These checks can reject output that the provider would write without error. See <a href="#validation-output">Validation Output</a>.</p>
       <p>The library respects each TrAX, XPath, or schema implementation's choice of internal parsers.</p>

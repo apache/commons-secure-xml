@@ -19,28 +19,38 @@ package org.apache.commons.xml.secure;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.lang.reflect.Method;
 import java.net.URL;
 
 import javax.xml.parsers.SAXParserFactory;
 import javax.xml.transform.sax.SAXTransformerFactory;
 
+import org.junit.jupiter.api.Assumptions;
 import org.xml.sax.ContentHandler;
 import org.xml.sax.InputSource;
 import org.xml.sax.XMLReader;
 
 /**
- * Shared plumbing for the {@link SAXTransformerFactory} extension-surface tests ({@code TransformerHandlerTest}, {@code TemplatesHandlerTest},
- * {@code XMLFilterTest}).
- *
- * <p>
- * The handler products consume SAX events the caller drives, so these tests need a reader to feed them; the feed reader is a secure, namespace-aware one,
- * because the vector under test is what the <em>transform</em> resolves, not what the feed parses.
- * </p>
+ * Shared support for testing SAX handlers and filters.
  */
 final class SaxSurfaceTestSupport {
 
     /**
-     * Feeds the input's SAX events into the handler through a secure, namespace-aware reader.
+     * Looks up the XML declaration callback on the SAX interface so the tests exercise normal dispatch while compiling against Java 8.
+     * Aborts the test if the runtime lacks this Java 14 method.
+     *
+     * @return The XML declaration callback.
+     */
+    static Method declarationMethod() {
+        try {
+            return ContentHandler.class.getMethod("declaration", String.class, String.class, String.class);
+        } catch (final NoSuchMethodException e) {
+            return Assumptions.abort("ContentHandler.declaration requires Java 14 or later");
+        }
+    }
+
+    /**
+     * Feeds the input's SAX events into the handler through a secure, namespace-aware reader so the test isolates what the transform resolves.
      */
     static void feed(final ContentHandler handler, final InputSource input) throws Exception {
         final SAXParserFactory factory = SecureSAXParserFactory.newInstance();
