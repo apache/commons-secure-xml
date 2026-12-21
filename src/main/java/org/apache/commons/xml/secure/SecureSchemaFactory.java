@@ -51,6 +51,12 @@ import org.xml.sax.SAXNotSupportedException;
  * The same guarantees apply to {@link javax.xml.validation.Validator} and {@link javax.xml.validation.ValidatorHandler} instances produced from the resulting
  * {@link javax.xml.validation.Schema}.
  * </p>
+ *
+ * <p>
+ * On Java 14 and later, the handler returned by {@link Schema#newValidatorHandler()} forwards each {@code ContentHandler.declaration} callback
+ * it receives to the provider's validator handler, preserving the XML version, encoding and standalone values.
+ * </p>
+ *
  * <p>
  * Use {@link SchemaFactory#setResourceResolver(LSResourceResolver)} to supply approved resources during compilation. When the library creates
  * a reader for a {@link javax.xml.transform.stream.StreamSource} or a {@link javax.xml.transform.sax.SAXSource} without a reader, the resolver

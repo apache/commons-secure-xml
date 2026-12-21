@@ -25,19 +25,26 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.StringReader;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import javax.xml.transform.Templates;
 import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.URIResolver;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.sax.TemplatesHandler;
 import javax.xml.transform.stream.StreamSource;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.xml.sax.Attributes;
 import org.xml.sax.Locator;
+import org.xml.sax.SAXException;
 import org.xml.sax.helpers.DefaultHandler;
 
 @Tag("trax")
@@ -145,6 +152,46 @@ class SecureTemplatesHandlerTest {
         assertEquals("system", handler.getSystemId());
         assertInstanceOf(SecureTemplates.class, handler.getTemplates());
         assertEquals(12, delegate.calls.size());
+    }
+
+    /**
+     * Checks that the XML declaration reaches the stylesheet handler under its captured resolver. The enclosing resolver must be restored
+     * after both a successful callback and a provider failure.
+     *
+     * @param reject Whether the provider rejects the declaration.
+     * @throws Exception If the callback fails unexpectedly.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void forwardsXmlDeclarationInCompilationScope(final boolean reject) throws Exception {
+        final Method declaration = SaxSurfaceTestSupport.declarationMethod();
+        final ThreadLocal<FallbackIgnoreURIResolver> active = new ThreadLocal<>();
+        final FallbackIgnoreURIResolver outer = new FallbackIgnoreURIResolver(null, null, () -> false);
+        final URIResolver captured = (href, base) -> null;
+        final StylesheetCompilation compilation = new StylesheetCompilation(active, captured, null, false);
+        final SAXException failure = new SAXException("declaration");
+        final RecordingHandler delegate = new RecordingHandler() {
+            public void declaration(final String version, final String encoding, final String standalone) throws SAXException {
+                assertSame(captured, active.get().getDelegate());
+                assertEquals("1.0", version);
+                assertEquals("UTF-8", encoding);
+                assertNull(standalone);
+                calls.add("declaration");
+                if (reject) {
+                    throw failure;
+                }
+            }
+        };
+        final TemplatesHandler handler = new SecureTemplatesHandler(delegate, compilation);
+        try (StylesheetCompilation.Scope ignored = StylesheetCompilation.use(active, outer)) {
+            if (reject) {
+                assertSame(failure, assertThrows(InvocationTargetException.class, () -> declaration.invoke(handler, "1.0", "UTF-8", null)).getCause());
+            } else {
+                declaration.invoke(handler, "1.0", "UTF-8", null);
+            }
+            assertSame(outer, active.get());
+            assertEquals(Collections.singletonList("declaration"), delegate.calls);
+        }
     }
 
     /**

@@ -57,6 +57,21 @@ final class SecureTemplatesHandler implements TemplatesHandler {
         }
     }
 
+    /**
+     * Forwards the XML declaration to the stylesheet handler within its compilation scope on Java 14 and later.
+     *
+     * @param version The XML version.
+     * @param encoding The declared encoding.
+     * @param standalone The standalone declaration.
+     * @throws SAXException if the handler rejects the declaration.
+     * @since 1.1.2
+     */
+    public void declaration(final String version, final String encoding, final String standalone) throws SAXException {
+        try (StylesheetCompilation.Scope ignored = compilation.enter()) {
+            ContentHandlers.declaration(delegate, version, encoding, standalone);
+        }
+    }
+
     @Override
     public void endDocument() throws SAXException {
         try (StylesheetCompilation.Scope ignored = compilation.enter()) {

@@ -31,7 +31,6 @@ import java.util.List;
 
 import javax.xml.transform.TransformerConfigurationException;
 
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -194,13 +193,7 @@ class XMLFilterLexicalHandlerTest {
      */
     @Test
     void forwardsXmlDeclarationToContentHandler() {
-        final Method declaration;
-        try {
-            declaration = ContentHandler.class.getMethod("declaration", String.class, String.class, String.class);
-        } catch (final NoSuchMethodException e) {
-            Assumptions.abort("ContentHandler.declaration requires Java 14 or later");
-            return;
-        }
+        final Method declaration = SaxSurfaceTestSupport.declarationMethod();
         final SAXException failure = new SAXException("declaration");
         final ContentHandler content = new DefaultHandler() {
             /**

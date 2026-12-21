@@ -18,7 +18,6 @@
 package org.apache.commons.xml.secure;
 
 import java.io.IOException;
-import java.lang.invoke.MethodHandle;
 import java.util.Objects;
 
 import javax.xml.parsers.FactoryConfigurationError;
@@ -78,12 +77,6 @@ final class SecureXMLFilter extends XMLFilterImpl implements EntityResolver2, Er
      */
     static final class ResultHandler extends XMLFilterImpl implements LexicalHandler {
 
-        /**
-         * The XML declaration callback added in Java 14, or {@code null} on earlier runtimes.
-         */
-        private static final MethodHandle MH_declaration =
-                MethodHandleFactory.findVirtual(ContentHandler.class, "declaration", void.class, String.class, String.class, String.class);
-
         private final LexicalHandler lexicalHandler;
 
         /**
@@ -103,8 +96,8 @@ final class SecureXMLFilter extends XMLFilterImpl implements EntityResolver2, Er
         }
 
         /**
-         * Forwards the XML declaration to the content handler. {@link XMLFilterImpl} inherits the empty default implementation of this callback.
-         * Compiling against Java 8 requires omitting {@code @Override} and calling the handler through a method handle.
+         * Forwards the transformer's XML declaration callback to the result's content handler on Java 14 and later.
+         * {@link XMLFilterImpl} inherits the empty default implementation of this callback.
          *
          * @param version The XML version.
          * @param encoding The declared encoding.
@@ -113,15 +106,7 @@ final class SecureXMLFilter extends XMLFilterImpl implements EntityResolver2, Er
          * @since 1.1.2
          */
         public void declaration(final String version, final String encoding, final String standalone) throws SAXException {
-            if (MH_declaration != null) {
-                try {
-                    MH_declaration.invokeExact(getContentHandler(), version, encoding, standalone);
-                } catch (final SAXException | RuntimeException | Error e) {
-                    throw e;
-                } catch (final Throwable e) {
-                    throw new IllegalStateException(e);
-                }
-            }
+            ContentHandlers.declaration(getContentHandler(), version, encoding, standalone);
         }
 
         @Override

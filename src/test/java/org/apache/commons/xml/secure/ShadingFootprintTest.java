@@ -107,6 +107,7 @@ class ShadingFootprintTest {
      */
     // @formatter:off
     private static final Set<String> TRANSFORMER_FACTORY = saxParserFactoryPlus(
+            "ContentHandlers",
             "FallbackIgnoreEntityResolver2",
             "FallbackIgnoreURIResolver",
             "SecureDocumentBuilder",
@@ -169,6 +170,7 @@ class ShadingFootprintTest {
 
     // @formatter:off
     private static final Set<String> SCHEMA_FACTORY = saxParserFactoryPlus(
+            "ContentHandlers",
             "FallbackIgnoreEntityResolver2",
             "FallbackIgnoreLSResourceResolver",
             "SchemaEntityResolver",
