@@ -39,8 +39,28 @@
         <fileSet>
             <directory>src</directory>
         </fileSet>
+        <!-- List the Android test inputs explicitly to keep local settings, Gradle caches and build output out of source releases. -->
         <fileSet>
             <directory>android-tests</directory>
+            <includes>
+                <include>README.md</include>
+                <include>build.gradle.kts</include>
+                <include>gradle.properties</include>
+                <include>gradle/wrapper/gradle-wrapper.jar</include>
+                <include>gradle/wrapper/gradle-wrapper.properties</include>
+                <include>gradlew.bat</include>
+                <include>settings.gradle.kts</include>
+                <include>src/main/AndroidManifest.xml</include>
+            </includes>
+            <fileMode>644</fileMode>
+        </fileSet>
+        <fileSet>
+            <directory>android-tests</directory>
+            <includes>
+                <include>gradlew</include>
+            </includes>
+            <fileMode>755</fileMode>
+            <lineEnding>unix</lineEnding>
         </fileSet>
     </fileSets>
 </assembly>

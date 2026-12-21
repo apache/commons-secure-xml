@@ -57,6 +57,7 @@ The <action> type attribute can be add, update, fix, or remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Fix the same-file check in Validator.validate(Source, Result) for StreamSource file URLs with a query, a fragment or a relative path.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Throw SAXException if the parser reports a carriage return in processing instruction data when validating an XML 1.0 or 1.1 StreamSource into a StreamResult. This prevents silent data loss on reparsing. JAXP does not explicitly require this data-integrity check.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Forward SAX XML declaration events to the underlying TemplatesHandler, TransformerHandler and ValidatorHandler on Java 14 and later.</action>
+      <action type="fix" dev="ggregory" due-to="Gary Gregory">Exclude local Android settings, Gradle caches and build output from source distributions and keep android-tests/gradlew executable.</action>
       <!-- ADD -->
       <!-- UPDATE -->
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump Apache Commons Parent from 107 to 108 (#127).</action>
