@@ -79,7 +79,9 @@ import org.xml.sax.SAXNotSupportedException;
  * When validating a {@link javax.xml.transform.stream.StreamSource} into a {@link javax.xml.transform.stream.StreamResult}, supply a writer, an output
  * stream or a file URI. For other destinations, open the stream yourself. The validator leaves caller-supplied writers and output streams open, even if
  * validation fails. The parser may close the input reader or stream. When both system IDs identify files and no streams are supplied, the validator
- * rejects attempts to write to the input file. Validation streams the augmented XML, so a failure can leave partial output.
+ * rejects attempts to write to the input file. For a {@code file:} input URL, this check ignores the query and fragment and resolves relative paths
+ * against the working directory. The XML reader must still be able to open the original URL. Validation streams the augmented XML, so a failure
+ * can leave partial output.
  * </p>
  * <p>
  * If you supply an {@link java.io.OutputStreamWriter} directly, the validator checks its encoding before writing element and attribute names,
