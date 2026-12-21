@@ -293,13 +293,14 @@ final class ValidationSerializer extends XMLFilterImpl {
         final String content = data == null ? "" : data;
         checkEncoding(target, "processing instruction target");
         checkEncoding(content, "processing instruction data");
-        // An internal entity can introduce an actual NEL, LINE SEPARATOR or restricted character here. Reject it before Xml11Writer
-        // turns it into a reference, which a parser would read as literal text inside a processing instruction.
-        if (xml11Writer != null) {
-            for (int i = 0; i < content.length(); i++) {
-                if (Xml11Writer.needsReference(content.charAt(i))) {
-                    throw new SAXException("Cannot preserve character 0x" + Integer.toHexString(content.charAt(i)) + " in an XML 1.1 processing instruction");
-                }
+        // The delegate sees only our SAXResult. Both the JDK and Xerces validators can pass a CR from an internal entity through unchanged,
+        // and the JDK identity transformer can then write it literally without error. Check before forwarding the event because XML 1.0 and 1.1
+        // normalize CR and CRLF to LF on reparsing (section 2.11). Character references, including those from Xml11Writer, are literal text here.
+        for (int i = 0; i < content.length(); i++) {
+            final char ch = content.charAt(i);
+            if (ch == '\r' || xml11Writer != null && Xml11Writer.needsReference(ch)) {
+                final String version = xml11Writer == null ? "1.0" : "1.1";
+                throw new SAXException("Cannot preserve character 0x" + Integer.toHexString(ch) + " in an XML " + version + " processing instruction");
             }
         }
         super.processingInstruction(target, content);

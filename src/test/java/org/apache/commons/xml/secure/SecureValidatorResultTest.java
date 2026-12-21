@@ -749,6 +749,32 @@ class SecureValidatorResultTest {
     }
 
     /**
+     * Checks that ordinary line breaks and the literal text {@code &#xD;} survive in a processing instruction.
+     *
+     * <p>
+     * Both XML versions normalize literal CR and CRLF to LF before reporting the instruction. XML 1.1 also normalizes NEL and LINE SEPARATOR,
+     * which must survive unchanged in XML 1.0. Only the references in the attribute and element text become carriage returns, which the serializer
+     * can preserve there with character references.
+     * </p>
+     *
+     * @param version the XML version of the document.
+     * @throws Exception Thrown if validation or reparsing fails.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"1.0", "1.1"})
+    void preservesProcessingInstructionLineBreaks(final String version) throws Exception {
+        assumeFalse(AttackTestSupport.IS_ANDROID && "1.1".equals(version), "Expat does not support XML 1.1");
+        final String xml = "<?xml version='" + version + "'?><root xmlns='urn:test' status='a&#xD;b'>a&#xD;b<?test a\rb\r\nc\nd\u0085\u2028e&#xD;?></root>";
+        final StringWriter output = new StringWriter();
+        newValidator().validate(streamSource(xml), new StreamResult(output));
+        final Element root = parseRoot(inputSource(output.toString()));
+        assertEquals("a\rb", root.getAttribute("status"));
+        assertEquals("a\rb", root.getTextContent());
+        final String separators = "1.0".equals(version) ? "\u0085\u2028" : "\n\n";
+        assertEquals("a\nb\nc\nd" + separators + "e&#xD;", root.getLastChild().getNodeValue());
+    }
+
+    /**
      * Checks that schema-supplied attributes keep their namespace across nested elements and siblings.
      *
      * <p>
@@ -1192,21 +1218,28 @@ class SecureValidatorResultTest {
     }
 
     /**
-     * An internal entity can introduce characters that cannot be written literally in an XML 1.1 processing instruction.
-     * A numeric reference in the instruction would change the data because parsers only expand it in the entity declaration.
+     * Checks that stream output rejects processing instruction data that would change on reparsing.
      *
-     * @param reference the character reference in the entity declaration.
+     * <p>
+     * The parser expands character references in the entity declaration after normalizing line breaks. This lets an actual CR or CRLF reach the
+     * serializer in both XML versions. Writing either sequence literally would produce a single LF on reparsing. Writing a reference inside the
+     * instruction would leave the reference as text. Validation without output must still succeed.
+     * </p>
+     *
+     * @param version the XML version of the document.
+     * @param reference the character references in the entity declaration.
      * @throws Exception Thrown if the document fails validation without serialization.
      */
-    @ParameterizedTest
-    @ValueSource(strings = {"&#x80;", "&#x85;", "&#x2028;"})
-    void rejectsUnrepresentableXml11ProcessingInstruction(final String reference) throws Exception {
-        assumeFalse(AttackTestSupport.IS_ANDROID, "Expat does not support XML 1.1");
-        final String xml = "<?xml version='1.1'?><!DOCTYPE root [<!ENTITY instruction '<?test a" + reference + "b?>'>]>"
+    @ParameterizedTest(name = "XML {0}, reference = {1}")
+    @CsvSource({"1.0, &#xD;", "1.0, &#xD;&#xA;", "1.1, &#xD;", "1.1, &#xD;&#xA;", "1.1, &#xD;&#x85;", "1.1, &#x80;", "1.1, &#x85;", "1.1, &#x2028;"})
+    void rejectsUnrepresentableProcessingInstruction(final String version, final String reference) throws Exception {
+        assumeFalse(AttackTestSupport.IS_ANDROID, "Expat normalizes carriage returns in processing instructions and does not support XML 1.1");
+        final String xml = "<?xml version='" + version + "'?><!DOCTYPE root [<!ENTITY instruction '<?test a" + reference + "b?>'>]>"
                 + "<root xmlns='urn:test'>&instruction;</root>";
         final Validator validator = newValidator();
         validator.validate(streamSource(xml));
-        assertThrows(SAXException.class, () -> validator.validate(streamSource(xml), new StreamResult(new StringWriter())));
+        final SAXException failure = assertThrows(SAXException.class, () -> validator.validate(streamSource(xml), new StreamResult(new StringWriter())));
+        assertTrue(failure.getMessage().contains("XML " + version + " processing instruction"), failure.getMessage());
     }
 
     /**

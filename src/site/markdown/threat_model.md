@@ -17,7 +17,7 @@
 # Apache Commons Secure XML Threat Model
 
 This is the threat model for the **1.1.x** release line.
-It is versioned with the library: a report against a released version is triaged against the model as it stood at that version, not at `HEAD`.
+Triage security reports against the threat model shipped with the affected release.
 A finding that breaks something listed under [What is in scope](#What_is_in_Scope) should be reported through the channel the [Security page](security.html) names;
 a finding that falls under [What is out of scope](#What_is_Out_of_Scope) will be closed citing this page.
 
@@ -30,12 +30,16 @@ This library is a helper for **safely creating JAXP factories**. Each `XxxFactor
 new, secured factory whose parsers reject the common XML attacks (external entity / DTD resolution, XXE, SSRF through
 external references, and entity-expansion denial of service such as Billion Laughs).
 The [Javadoc package summary](https://commons.apache.org/proper/commons-secure-xml/apidocs/org/apache/commons/xml/secure/package-summary.html)
-describes the guarantees each factory provides.
+describes the security guarantees each factory provides.
 
 The securing applies to the factory and to the parsers, readers, transformers, validators, schemas and XPath objects it produces.
 It governs what those objects read;
 what a transform writes is the stylesheet author's capability
 (see [Transform output destinations](#Transform_output_destinations)).
+
+The validator's checks for data loss during serialization are separate from these security guarantees.
+For example, when validating a `StreamSource` into a `StreamResult`, the validator throws `SAXException`
+if the parser reports a carriage return in processing instruction data. This prevents silent data loss on reparsing.
 
 ## Adversary Model and Trust Boundary
 
@@ -76,8 +80,9 @@ Modifying a shared mutable object is a bug, not a vulnerability.
 
   The recipes for Android's Expat/KXmlParser are applied on a best-effort basis and carry no guarantee
   (see [Supported runtimes](#Supported_runtimes)).
-- A factory returned by `org.apache.commons.xml.secure`, used as delivered, that fails to provide a guarantee the Javadoc states it
-  provides. The guarantee covers the documented entry points of each returned factory type,
+- A failure to meet a security guarantee documented in the library's Javadoc when a factory returned by
+  `org.apache.commons.xml.secure` or an object it produces is used as delivered.
+  The guarantee covers the documented entry points of each returned factory type,
   including the `SAXTransformerFactory` extension methods when the returned `TransformerFactory` exposes them.
 
 ## Assumptions about the Environment
@@ -420,11 +425,13 @@ are **not** vulnerabilities under this model:
 
 ## Triage Dispositions
 
-A report judged against this model receives exactly one of the following dispositions:
+Reports limited to data loss during serialization are handled as correctness bugs.
+If a report also describes a security impact, assess that impact under this model.
+Each security report receives exactly one of the following dispositions.
 
 | Disposition | Meaning |
 | --- | --- |
-| `VALID` | A factory or instance used as delivered fails to provide a guarantee its Javadoc states (for example, a secured parser still resolves an external entity, or a documented processing limit is not applied). |
+| `VALID` | A factory or instance used as delivered fails to meet a security guarantee documented in the library's Javadoc (for example, a secured parser still resolves an external entity, or a documented processing limit is not applied). |
 | `OUT-OF-SCOPE: reconfigured` | A reserved setting was loosened, a resolver was installed, or a returned object was mutated, on the factory or a produced instance before the reported behavior (see [What is out of scope](#What_is_Out_of_Scope)). |
 | `OUT-OF-SCOPE: caller input` | The behavior follows from a top-level URI, a parser instance the caller constructed outside the library, or other input the caller passed directly to a parse call (see [Caller-supplied top-level URIs](#Caller-supplied_top-level_URIs) and [Caller-supplied parser instances](#Caller-supplied_parser_instances)). |
 | `OUT-OF-SCOPE: foreign implementation` | The behavior is in a JAXP implementation that does not respect the contract of the settings a securing recipe requires, or is a defect in the underlying JAXP implementation itself (see [Non-conforming JAXP implementations](#Non-conforming_JAXP_implementations)). |
@@ -438,4 +445,4 @@ a new `org.apache.commons.xml.secure` factory or other public surface;
 support for a JAXP implementation beyond those listed under [What is in scope](#What_is_in_Scope);
 a change to the supported runtimes (see [Supported runtimes](#Supported_runtimes));
 a new reserved setting;
-or a report that cannot be routed to one of the dispositions above.
+or a security report classified as `MODEL-GAP`.

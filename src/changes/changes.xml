@@ -55,6 +55,7 @@ The <action> type attribute can be add, update, fix, or remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Reject XML names and processing instructions that the supplied OutputStreamWriter cannot encode when validating a StreamSource into a StreamResult. Preserve processing instructions when a SAX provider reports null for absent data.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Resolve relative system identifiers against the working directory when adapting an EntityResolver2 callback with no absolute base URI to a plain EntityResolver.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Fix the same-file check in Validator.validate(Source, Result) for StreamSource file URLs with a query, a fragment or a relative path.</action>
+      <action type="fix" dev="ggregory" due-to="Gary Gregory">Throw SAXException if the parser reports a carriage return in processing instruction data when validating an XML 1.0 or 1.1 StreamSource into a StreamResult. This prevents silent data loss on reparsing. JAXP does not explicitly require this data-integrity check.</action>
       <!-- ADD -->
       <!-- UPDATE -->
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump Apache Commons Parent from 107 to 108 (#127).</action>

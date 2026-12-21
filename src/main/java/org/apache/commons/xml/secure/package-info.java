@@ -22,13 +22,17 @@
  * Every method returns <em>new, secure</em> factory instances. No caching or pooling is performed; callers on a hot path are responsible for their own caching.
  * </p>
  * <p>
- * A returned factory is not necessarily an instance of the underlying implementation. It might be (and usually is) a wrapper around it, so it cannot be cast to
- * the implementation's own class. Everything else about the implementation's behavior is preserved: features, properties, and attributes delegate to it, and
- * only the security behavior differs.
+ * A returned factory usually wraps the underlying JAXP implementation, so callers cannot rely on casting it to the provider's class. Wrappers delegate
+ * features, properties, and attributes to the provider subject to the documented security settings.
  * </p>
+ *
  * <p>
- * Preserved behavior includes the choice of internal parsers. Each TrAX, XPath, or schema implementation has its own way of instantiating them, and the library
- * respects it:
+ * When validating a {@code StreamSource} into a {@code StreamResult}, the library also checks for data loss during serialization. These checks can reject
+ * output that the provider would write without error. See <em>Validation Output</em> in {@link SecureSchemaFactory}.
+ * </p>
+ *
+ * <p>
+ * The library respects each TrAX, XPath, or schema implementation's choice of internal parsers.
  * </p>
  * <ul>
  * <li>Stock JDK factories use the JDK parsers by default, and expose the {@code jdk.xml.overrideDefaultParser} feature (and Java system property of the same

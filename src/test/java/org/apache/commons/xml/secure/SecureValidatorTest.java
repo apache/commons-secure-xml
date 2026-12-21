@@ -498,6 +498,21 @@ class SecureValidatorTest {
     }
 
     /**
+     * Checks that the serializer detects a carriage return even when the reader does not report the XML version.
+     *
+     * <p>
+     * Supply the SAX event directly so the check also runs with readers such as Android's Expat that normalize the data before reporting it.
+     * </p>
+     */
+    @Test
+    void rejectsCarriageReturnInProcessingInstructionWithoutLocator() {
+        final ValidationSerializer serializer = new ValidationSerializer(TransformerFactory.newInstance(), new StreamResult(new ByteArrayOutputStream()));
+        serializer.startDocument();
+        final SAXException failure = assertThrows(SAXException.class, () -> serializer.processingInstruction("test", "one\r"));
+        assertTrue(failure.getMessage().contains("0xd"), failure.getMessage());
+    }
+
+    /**
      * Checks that the serializer throws a {@link SAXException} naming the transformer factory when the factory lacks SAX support.
      */
     @Test

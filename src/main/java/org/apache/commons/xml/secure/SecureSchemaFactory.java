@@ -95,10 +95,15 @@ import org.xml.sax.SAXNotSupportedException;
  * and a literal NEL or LINE SEPARATOR in an attribute would become a space. See <em>Validation Output</em> in the Javadoc overview for examples.
  * </p>
  * <p>
- * Processing instructions treat character references as literal text. For example, {@code <?test &#x85;?>} retains the text {@code &#x85;}.
- * If an internal entity introduces an actual NEL, LINE SEPARATOR or restricted character into an XML 1.1 processing instruction, writing a
- * reference would change the instruction data. The validator therefore throws {@link SAXException} when writing the instruction to a
- * {@code StreamResult}. Validation without output skips this check.
+ * An internal entity can introduce a carriage return into processing instruction data. On reparsing, XML 1.0 and 1.1 normalize a literal
+ * carriage return or CRLF pair to a single line feed. A character reference cannot preserve the carriage return either, because
+ * {@code <?test one&#xD;two?>} contains the literal text {@code one&#xD;two}.
+ * </p>
+ * <p>
+ * When {@link Validator#validate(Source, javax.xml.transform.Result) Validator.validate(Source, Result)} writes a {@code StreamSource} to a
+ * {@code StreamResult}, the validator throws {@link SAXException} if the parser reports a carriage return in processing instruction data.
+ * JAXP does not explicitly require this data-integrity check. For XML 1.1 the validator also rejects NEL, LINE SEPARATOR and restricted characters
+ * in that data. These checks apply even to schema-valid documents. Validation without output skips them.
  * </p>
  * <p>
  * If a schema supplies a default {@code xs:QName} value such as {@code p:yes}, declare {@code p} in the input document as well. The validator's SAX
