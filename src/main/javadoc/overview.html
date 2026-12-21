@@ -423,8 +423,25 @@ SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
         then converts the line feed to a space.
       </p>
       <p>
+        Consider <code>&lt;!ENTITY f '&lt;?test one&amp;#xD;two?&gt;'&gt;</code>. The parser expands <code>&amp;#xD;</code> when it constructs
+        the <a href="https://www.w3.org/TR/xml/#intern-replacement">entity replacement text (§4.5)</a>. Expanding <code>&amp;f;</code>
+        can therefore produce a processing instruction whose data is the Java string <code>"one\rtwo"</code>.
+      </p>
+      <p>
+        If the serializer writes that carriage return literally, the next parser reads <code>"one\ntwo"</code> under the end-of-line rules of
+        <a href="https://www.w3.org/TR/xml/#sec-line-ends">XML 1.0 (§2.11)</a> and <a href="https://www.w3.org/TR/xml11/#sec-line-ends">XML 1.1 (§2.11)</a>.
+        Writing <code>&amp;#xD;</code> directly in a <a href="https://www.w3.org/TR/xml/#sec-pi">processing instruction (§2.6)</a> instead gives
+        <code>"one&amp;#xD;two"</code>.
+      </p>
+      <p>
+        JAXP does not explicitly require <code>Validator.validate(Source, Result)</code> to report this data loss.
+        Commons Secure XML provides a stronger guarantee. If the parser reports a carriage return in processing instruction data,
+        the validator throws <code>SAXException</code> before writing the instruction to a <code>StreamResult</code>.
+        This can prevent serialization of a schema-valid document. Validation without output is unaffected.
+      </p>
+      <p>
         See {@link org.apache.commons.xml.secure.SecureSchemaFactory} for output destinations, partial output on failure
-        and the limitations of character references in processing instructions.
+        and additional restrictions on XML 1.1 processing instructions.
       </p>
     </section>
     <section id="transformer-handlers-and-filters">
