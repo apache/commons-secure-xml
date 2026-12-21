@@ -75,8 +75,8 @@ import org.osgi.framework.wiring.BundleWiring;
  * that its {@code Import-Package} header resolves.
  * </p>
  * <p>
- * The test output directory, which the build gives a fragment manifest, is attached to that bundle, so the tests share its class loader and keep their
- * package-private access. The test harness (JUnit, Mockito, JAXB) is not under test and is boot-delegated to the class path. Only the JDK's built-in JAXP
+ * The tests JAR is installed as a fragment of the library bundle, so the tests share its class loader and keep their package-private access.
+ * The test harness (JUnit, Mockito, JAXB) is not under test and is boot-delegated to the class path. Only the JDK's built-in JAXP
  * implementations are used, as in the {@code test-stockjdk} execution: provider lookups cannot see other bundles without a mediator such as SPI Fly.
  * </p>
  * <p>
@@ -199,8 +199,7 @@ class OsgiIT {
         framework.start();
         final BundleContext context = framework.getBundleContext();
         host = context.installBundle(buildJar.toUri().toString());
-        // The test output directory carries the fragment manifest written by maven-bundle-plugin; install it in place.
-        context.installBundle("reference:" + requiredPath("testClassesDirectory").toUri());
+        context.installBundle(requiredPath("testJar").toUri().toString());
         host.start();
         assertEquals(Bundle.ACTIVE, host.getState(), "library bundle must start");
     }
