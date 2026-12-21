@@ -498,6 +498,7 @@ limitations under the License.
       </plugin>
       <!--
         OsgiIT runs the unit tests inside an OSGi framework against the packaged bundle, once per framework.
+        Separate test classes give the two runs distinct links in the combined Failsafe report.
         Each framework jar embeds its own copy of the OSGi API,
         so each execution keeps exactly one of them on the class path.
         Saxon is dropped as in test-stockjdk,
@@ -523,7 +524,7 @@ limitations under the License.
             </goals>
             <configuration>
               <includes>
-                <include>**/OsgiIT.java</include>
+                <include>**/FelixOsgiIT.java</include>
               </includes>
               <reportsDirectory>${project.build.directory}/failsafe-reports/felix</reportsDirectory>
               <summaryFile>${project.build.directory}/failsafe-reports/felix/failsafe-summary.xml</summaryFile>
@@ -546,7 +547,7 @@ limitations under the License.
             </goals>
             <configuration>
               <includes>
-                <include>**/OsgiIT.java</include>
+                <include>**/EquinoxOsgiIT.java</include>
               </includes>
               <reportsDirectory>${project.build.directory}/failsafe-reports/equinox</reportsDirectory>
               <summaryFile>${project.build.directory}/failsafe-reports/equinox/failsafe-summary.xml</summaryFile>
@@ -654,10 +655,17 @@ limitations under the License.
           </reportSet>
           <reportSet>
             <id>failsafe</id>
-            <!-- The integration tests keep the plugin's own default, ${project.build.directory}/failsafe-reports. -->
             <reports>
               <report>failsafe-report-only</report>
             </reports>
+            <configuration>
+              <!-- The report does not scan subdirectories of the default directory used by DescriptorIT. -->
+              <reportsDirectories>
+                <reportsDirectory>${project.build.directory}/failsafe-reports</reportsDirectory>
+                <reportsDirectory>${project.build.directory}/failsafe-reports/felix</reportsDirectory>
+                <reportsDirectory>${project.build.directory}/failsafe-reports/equinox</reportsDirectory>
+              </reportsDirectories>
+            </configuration>
           </reportSet>
         </reportSets>
       </plugin>
