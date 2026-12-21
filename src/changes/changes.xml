@@ -54,6 +54,7 @@ The <action> type attribute can be add, update, fix, or remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Restore Woodstox's default rejection of undeclared entity references when clearing the com.ctc.wstx.undeclaredEntityResolver property on a secure XMLInputFactory.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Reject XML names and processing instructions that the supplied OutputStreamWriter cannot encode when validating a StreamSource into a StreamResult. Preserve processing instructions when a SAX provider reports null for absent data.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Resolve relative system identifiers against the working directory when adapting an EntityResolver2 callback with no absolute base URI to a plain EntityResolver.</action>
+      <action type="fix" dev="ggregory" due-to="Gary Gregory">Fix the same-file check in Validator.validate(Source, Result) for StreamSource file URLs with a query, a fragment or a relative path.</action>
       <!-- ADD -->
       <!-- UPDATE -->
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump Apache Commons Parent from 107 to 108 (#127).</action>

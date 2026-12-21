@@ -71,19 +71,29 @@ final class SecureValidator extends Validator {
     }
 
     /**
-     * Resolves file URIs and relative URI references, including escaped names. A Windows drive letter can look like a URI scheme.
+     * Resolves a local file system ID for the input file comparison or for opening the output.
+     *
+     * <p>
+     * {@link Paths#get(URI)} rejects a query, a fragment or an opaque URI such as {@code file:relative.xml} even when the reader can open that URL.
+     * Account for these forms only when comparing files with {@link Files#isSameFile(Path, Path)}.
+     * The reader still receives the original system ID, and the output must identify a writable file directly.
+     * </p>
      *
      * @param systemId the system ID of a stream source or result.
+     * @param input whether the system ID identifies the input.
      * @return the corresponding path, or {@code null} for a non-file URI.
      */
-    private static Path filePath(final String systemId) {
-        final String id = systemId.replace(File.separatorChar, '/').replace(" ", "%20");
+    private static Path filePath(final String systemId, final boolean input) {
+        // Strip the suffix before decoding so %3F and %23 remain part of the name, including in opaque file URLs.
+        final String location = input ? systemId.split("[?#]", 2)[0] : systemId;
+        final String id = location.replace(File.separatorChar, '/').replace(" ", "%20");
         final URI uri = URI.create(id.replaceFirst("(?i)^file://localhost/", "file:///"));
         if ("file".equalsIgnoreCase(uri.getScheme())) {
-            return Paths.get(uri);
+            return input && uri.isOpaque() ? Paths.get(uri.getSchemeSpecificPart()) : Paths.get(uri);
         }
-        if (new File(systemId).isAbsolute() && systemId.indexOf('%') < 0) {
-            return Paths.get(systemId);
+        // A Windows drive letter can look like a URI scheme.
+        if (new File(location).isAbsolute() && location.indexOf('%') < 0) {
+            return Paths.get(location);
         }
         return uri.isAbsolute() ? null : Paths.get(Paths.get("").toUri().resolve(uri));
     }
@@ -101,13 +111,13 @@ final class SecureValidator extends Validator {
         if (systemId == null) {
             throw new IllegalArgumentException("StreamResult requires a writer, output stream or system ID");
         }
-        final Path output = filePath(systemId);
+        final Path output = filePath(systemId, false);
         if (output == null) {
             // Xalan and the JDK can silently treat a non-file URI as a local file name and leave its stream open.
             throw new IllegalArgumentException("Supply a writer or output stream for a non-file StreamResult");
         }
         if (source.getCharacterStream() == null && source.getByteStream() == null && source.getSystemId() != null && Files.exists(output)) {
-            final Path input = filePath(source.getSystemId());
+            final Path input = filePath(source.getSystemId(), true);
             if (input != null && Files.isSameFile(input, output)) {
                 throw new IllegalArgumentException("StreamResult would overwrite the input file");
             }

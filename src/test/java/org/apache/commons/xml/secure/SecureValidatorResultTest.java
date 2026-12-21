@@ -19,6 +19,7 @@ package org.apache.commons.xml.secure;
 
 import static org.apache.commons.xml.secure.AttackTestSupport.inputSource;
 import static org.apache.commons.xml.secure.AttackTestSupport.streamSource;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -32,6 +33,7 @@ import static org.junit.jupiter.api.Named.named;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -41,6 +43,7 @@ import java.io.StringReader;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
@@ -318,6 +321,28 @@ class SecureValidatorResultTest {
     }
 
     /**
+     * Formats a local file URL with an absolute or relative path.
+     *
+     * @param file the file in the temporary directory.
+     * @param relative whether to use an opaque URL relative to the working directory.
+     * @return the file URL without a query or fragment.
+     * @throws URISyntaxException Thrown if the relative path cannot be encoded.
+     */
+    private static String fileUrl(final Path file, final boolean relative) throws URISyntaxException {
+        return relative ? "file:" + relativeFileName(file, true) : file.toUri().toASCIIString();
+    }
+
+    /**
+     * Supplies file URLs that cannot be passed directly to {@link Paths#get(URI)}.
+     *
+     * @return whether the path is relative and the suffix to append to the URL.
+     */
+    static Stream<Arguments> localFileSourceUrls() {
+        return Stream.of(Arguments.of(false, "?v=1"), Arguments.of(false, "#part"), Arguments.of(false, "?v=1#part"),
+                Arguments.of(true, ""), Arguments.of(true, "?v=1"), Arguments.of(true, "#part"), Arguments.of(true, "?v=1#part"));
+    }
+
+    /**
      * Supplies every incompatible combination of stream, SAX and DOM sources and results.
      *
      * @return the source and result types for each of the six ordered pairs.
@@ -367,6 +392,21 @@ class SecureValidatorResultTest {
      */
     private static Element parseRoot(final InputSource input) throws Exception {
         return SecureDocumentBuilderFactory.newNSDocumentBuilder().parse(input).getDocumentElement();
+    }
+
+    /**
+     * Expresses a file name relative to the working directory.
+     *
+     * @param file    the file in the temporary directory.
+     * @param escaped whether to percent-encode the path as a URI reference.
+     * @return the relative file name or URI reference.
+     * @throws URISyntaxException Thrown if the path cannot be encoded.
+     */
+    private static String relativeFileName(final Path file, final boolean escaped) throws URISyntaxException {
+        final Path base = Paths.get("").toAbsolutePath();
+        assumeTrue(base.getRoot().equals(file.getRoot()), "A relative path requires the same drive");
+        final String relative = base.relativize(file).toString();
+        return escaped ? new URI(null, null, relative.replace('\\', '/'), null).toString() : relative;
     }
 
     /**
@@ -964,6 +1004,58 @@ class SecureValidatorResultTest {
     }
 
     /**
+     * Checks that the validator opens a separate existing file and rejects the input file before the reader runs.
+     *
+     * <p>
+     * Exercise the comparison directly even on Windows, where the JDK file URL handler includes the query in the file name.
+     * The input file name includes a literal {@code #} and {@code %20} so stripping a fragment after decoding or decoding twice would identify
+     * a different file.
+     * </p>
+     *
+     * @param relative  whether to use an opaque {@code file:} URI relative to the working directory.
+     * @param suffix    the optional query and fragment to append to the URL.
+     * @param directory the temporary directory for the input and output files.
+     * @throws Exception Thrown if file access, URI construction or validator creation fails.
+     */
+    @ParameterizedTest(name = "relative file URL = {0}, suffix = {1}")
+    @MethodSource("localFileSourceUrls")
+    void rejectsInputFileUrlsAsOutput(final boolean relative, final String suffix, @TempDir final Path directory) throws Exception {
+        final byte[] original = XML.getBytes(StandardCharsets.UTF_8);
+        final Path input = Files.write(directory.resolve("input + # %20.xml"), original);
+        final String systemId = fileUrl(input, relative) + suffix;
+        final Path output = Files.createFile(directory.resolve("result.xml"));
+        try (OutputStream stream = SecureValidator.openFile(new InputSource(systemId), output.toUri().toString())) {
+            stream.write(original);
+        }
+        assertArrayEquals(original, Files.readAllBytes(output));
+
+        final Validator validator = newValidator();
+        final IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+                () -> validator.validate(new StreamSource(systemId), new StreamResult(input.toFile())));
+        assertEquals("StreamResult would overwrite the input file", failure.getMessage());
+        assertArrayEquals(original, Files.readAllBytes(input));
+    }
+
+    /**
+     * Checks that accepting additional input URL forms does not cause the validator to reinterpret a result system ID and truncate a file.
+     *
+     * @param relative whether to use an opaque file URL.
+     * @param suffix the query or fragment on a hierarchical file URL.
+     * @param directory the temporary directory for the output file.
+     * @throws Exception Thrown if file access, URI construction or validator creation fails.
+     */
+    @ParameterizedTest
+    @CsvSource({"false, ?v=1", "false, #part", "true, ''"})
+    void rejectsInvalidFileResultUrls(final boolean relative, final String suffix, @TempDir final Path directory) throws Exception {
+        final byte[] original = XML.getBytes(StandardCharsets.UTF_8);
+        final Path output = Files.write(directory.resolve("existing.xml"), original);
+        final String systemId = fileUrl(output, relative) + suffix;
+        final Validator validator = newValidator();
+        assertThrows(IllegalArgumentException.class, () -> validator.validate(streamSource(XML), new StreamResult(systemId)));
+        assertArrayEquals(original, Files.readAllBytes(output));
+    }
+
+    /**
      * Checks that the same validator can produce augmented output after both a parsing failure and a schema violation.
      *
      * @throws Exception Thrown if validator setup, the subsequent validation or reparsing fails.
@@ -1237,6 +1329,39 @@ class SecureValidatorResultTest {
     }
 
     /**
+     * Checks that a local file URL accepted by the reader can supply input for both new and existing destinations.
+     *
+     * <p>
+     * The first validation creates the output. On the second call the validator checks whether both URLs identify the same file before opening
+     * the destination. Passing the complete source URL to {@link Paths#get(URI)} used to fail only on that second call.
+     * </p>
+     *
+     * @param relative  whether to use an opaque {@code file:} URI relative to the working directory.
+     * @param suffix    the optional query and fragment to append to the URL.
+     * @param directory the temporary directory for the input and output files.
+     * @throws Exception Thrown if file access, URI construction, validation or reparsing fails.
+     */
+    @ParameterizedTest(name = "relative file URL = {0}, suffix = {1}")
+    @MethodSource("localFileSourceUrls")
+    void validatesLocalFileSourceUrls(final boolean relative, final String suffix, @TempDir final Path directory) throws Exception {
+        assumeFalse(File.separatorChar == '\\' && suffix.contains("?"), "The Windows file URL handler includes the query in the file name");
+        final Validator validator = newValidator();
+        final byte[] original = XML.getBytes(StandardCharsets.UTF_8);
+        final Path input = Files.write(directory.resolve("input + # %20.xml"), original);
+        final String systemId = fileUrl(input, relative) + suffix;
+        final Path output = directory.resolve("result.xml");
+        final StreamResult result = new StreamResult(output.toFile());
+        validator.validate(new StreamSource(systemId), result);
+        assertAugmented(new InputSource(output.toUri().toString()));
+
+        // Remove the schema default so the first result cannot satisfy the second assertion.
+        Files.write(output, original);
+        validator.validate(new StreamSource(systemId), result);
+        assertAugmented(new InputSource(output.toUri().toString()));
+        assertArrayEquals(original, Files.readAllBytes(input));
+    }
+
+    /**
      * Checks that plain and percent-encoded absolute paths identify the same output file as {@code FILE:} and {@code file://localhost} URIs.
      *
      * @param form      the form of the output system ID.
@@ -1272,11 +1397,7 @@ class SecureValidatorResultTest {
     @ValueSource(booleans = {false, true})
     void validatesRelativeFileNameAndUri(final boolean escaped, @TempDir final Path directory) throws Exception {
         final Path file = directory.resolve("relative output.xml");
-        final Path base = Paths.get("").toAbsolutePath();
-        assumeTrue(base.getRoot().equals(file.getRoot()), "A relative path requires the same drive");
-        final String relative = base.relativize(file).toString();
-        final String systemId = escaped ? new URI(null, null, relative.replace('\\', '/'), null).toString() : relative;
-        assertFileOutput(file, systemId);
+        assertFileOutput(file, relativeFileName(file, escaped));
     }
 
     /**
