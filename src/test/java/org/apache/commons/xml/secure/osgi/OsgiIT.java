@@ -85,12 +85,12 @@ import org.osgi.framework.wiring.BundleWiring;
  * The reused suite excludes {@code xpath3}, {@link #NOT_IN_OSGI} and {@link #METHODS_NOT_IN_OSGI}.
  * </p>
  * <p>
- * The framework is whichever single {@link FrameworkFactory} the class path provides; the build runs this class once with Apache Felix and once with Eclipse
- * Equinox.
+ * Each execution puts a single {@link FrameworkFactory} on the class path. Separate subclasses give Apache Felix and Eclipse Equinox distinct names and
+ * links in the combined Failsafe report.
  * </p>
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-class OsgiIT {
+abstract class OsgiIT {
 
     /**
      * Factory methods that reach the JDK's built-in implementations without a provider lookup: {@code SecureSchemaFactory} also initializes the

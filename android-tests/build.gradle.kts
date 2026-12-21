@@ -109,7 +109,7 @@ tasks.withType<JavaCompile>().configureEach {
         "**/ShadingFootprintTest.java",
         "**/JaxbJavaxTest.java",
         "**/JaxbJakartaTest.java",
-        "**/OsgiIT.java",
+        "**/*OsgiIT.java",
         "**/FallbackIgnoreLSResourceResolverInitializationTest.java"
     )
 }
