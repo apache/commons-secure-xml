@@ -461,8 +461,7 @@ limitations under the License.
         </executions>
       </plugin>
       <!--
-        Writes a fragment manifest into the test output directory,
-        so OsgiIT can install it as an exploded bundle attached to the library.
+        Generate the fragment manifest for the tests JAR that OsgiIT attaches to the library bundle.
         The imports are optional:
         the test harness (JUnit, Mockito, JAXB) is boot-delegated to the class path by OsgiIT.
       -->
@@ -534,7 +533,7 @@ limitations under the License.
               </classpathDependencyExcludes>
               <systemPropertyVariables>
                 <buildJar>${project.build.directory}/${project.build.finalName}.jar</buildJar>
-                <testClassesDirectory>${project.build.testOutputDirectory}</testClassesDirectory>
+                <testJar>${project.build.directory}/${project.build.finalName}-tests.jar</testJar>
                 <osgiWorkDirectory>${project.build.directory}/osgi/felix</osgiWorkDirectory>
               </systemPropertyVariables>
             </configuration>
@@ -557,43 +556,25 @@ limitations under the License.
               </classpathDependencyExcludes>
               <systemPropertyVariables>
                 <buildJar>${project.build.directory}/${project.build.finalName}.jar</buildJar>
-                <testClassesDirectory>${project.build.testOutputDirectory}</testClassesDirectory>
+                <testJar>${project.build.directory}/${project.build.finalName}-tests.jar</testJar>
                 <osgiWorkDirectory>${project.build.directory}/osgi/equinox</osgiWorkDirectory>
               </systemPropertyVariables>
             </configuration>
           </execution>
         </executions>
       </plugin>
-      <!-- Do not publish a test-jar: the test classes are not part of the consumer contract. -->
+      <!-- Commons Parent uses the library manifest for both JARs. Give its test-jar execution the fragment manifest. -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-jar-plugin</artifactId>
         <executions>
           <execution>
             <id>default</id>
-            <phase>none</phase>
-          </execution>
-        </executions>
-      </plugin>
-      <!--
-        commons-parent's create-source-jar execution attaches both the main sources (jar-no-fork) and the test
-        sources (test-jar-no-fork) in one execution. Disable it and re-bind a main-sources-only execution, so the
-        published artifact keeps the required sources jar but drops the test-sources jar.
-      -->
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-source-plugin</artifactId>
-        <executions>
-          <execution>
-            <id>create-source-jar</id>
-            <phase>none</phase>
-          </execution>
-          <execution>
-            <id>create-main-source-jar</id>
-            <phase>package</phase>
-            <goals>
-              <goal>jar-no-fork</goal>
-            </goals>
+            <configuration>
+              <archive>
+                <manifestFile>${project.build.testOutputDirectory}/META-INF/MANIFEST.MF</manifestFile>
+              </archive>
+            </configuration>
           </execution>
         </executions>
       </plugin>
@@ -763,8 +744,8 @@ limitations under the License.
       <build>
         <plugins>
           <!--
-            Keep the Java 8 and Java 11 test sources separate even when test-compile runs again after site.
-            The additional test source root registered for JXR remains on the project for the rest of the Maven invocation.
+            Keep the Java 8 and Java 11 test sources separate even when test-compile runs again after package or site.
+            The additional test source root remains on the project for the rest of the Maven invocation.
           -->
           <plugin>
             <groupId>org.apache.maven.plugins</groupId>
@@ -793,22 +774,32 @@ limitations under the License.
               </execution>
             </executions>
           </plugin>
-          <!-- JXR reads the project's test source roots, so register the Java 11 directory when generating the site. -->
+          <!--
+            The Maven Source Plugin and JXR both read the project's test source roots.
+            Register the Java 11 directory in both lifecycles because package and site can run independently.
+          -->
           <plugin>
             <groupId>org.codehaus.mojo</groupId>
             <artifactId>build-helper-maven-plugin</artifactId>
+            <configuration>
+              <sources>
+                <source>${java11.testSourceDirectory}</source>
+              </sources>
+            </configuration>
             <executions>
+              <execution>
+                <id>add-java11-tests-for-sources-jar</id>
+                <phase>prepare-package</phase>
+                <goals>
+                  <goal>add-test-source</goal>
+                </goals>
+              </execution>
               <execution>
                 <id>add-java11-tests-for-jxr</id>
                 <phase>pre-site</phase>
                 <goals>
                   <goal>add-test-source</goal>
                 </goals>
-                <configuration>
-                  <sources>
-                    <source>${java11.testSourceDirectory}</source>
-                  </sources>
-                </configuration>
               </execution>
             </executions>
           </plugin>

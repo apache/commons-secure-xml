@@ -58,7 +58,10 @@ The <action> type attribute can be add, update, fix, or remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Throw SAXException if the parser reports a carriage return in processing instruction data when validating an XML 1.0 or 1.1 StreamSource into a StreamResult. This prevents silent data loss on reparsing. JAXP does not explicitly require this data-integrity check.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Forward SAX XML declaration events to the underlying TemplatesHandler, TransformerHandler and ValidatorHandler on Java 14 and later.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Exclude local Android settings, Gradle caches and build output from source distributions and keep android-tests/gradlew executable.</action>
+      <action type="fix" dev="ggregory" due-to="Gary Gregory">Avoid attaching the main sources JAR twice by using Commons Parent to publish both the main and test sources JARs.</action>
+      <action type="fix" dev="ggregory" due-to="Gary Gregory">Include sources from src/test/java11 in the test sources JAR when building on Java 11 or later.</action>
       <!-- ADD -->
+      <action type="add" dev="ggregory" due-to="Gary Gregory">Publish the compiled test classes and resources in a separate JAR with the tests classifier.</action>
       <!-- UPDATE -->
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump Apache Commons Parent from 107 to 108 (#127).</action>
     </release>
