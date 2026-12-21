@@ -272,11 +272,11 @@ SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
     </section>
     <section id="wrappers-not-the-original-factories">
       <h2>Wrappers, not the Original Factories</h2>
-      <p>A returned factory is not necessarily an instance of the underlying implementation. It might be (and usually is) a wrapper around it, so it cannot
-        be cast to the implementation’s own class. Everything else about the implementation’s behavior is preserved: features, properties, and attributes
-        delegate to it, and only the security behavior is applied.</p>
-      <p>Preserved behavior includes the choice of internal parsers. Each TrAX, XPath, or schema implementation has its own way of instantiating them, and
-        the library respects it:</p>
+      <p>A returned factory usually wraps the underlying JAXP implementation, so callers cannot rely on casting it to the provider's class.
+        Wrappers delegate features, properties, and attributes to the provider subject to the documented security settings.</p>
+      <p>When validating a <code>StreamSource</code> into a <code>StreamResult</code>, the library also checks for data loss during serialization.
+        These checks can reject output that the provider would write without error. See <a href="#validation-output">Validation Output</a>.</p>
+      <p>The library respects each TrAX, XPath, or schema implementation's choice of internal parsers.</p>
       <ul>
         <li>Stock JDK factories use the JDK parsers by default, and expose the <code>jdk.xml.overrideDefaultParser</code> feature (and Java system property
           of the same name) to switch to parsers instantiated through 
@@ -383,6 +383,11 @@ SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
     </pre>
       </div>
       <p>
+        To parse the <code>StreamSource</code> securely, Commons Secure XML supplies a SAX reader to the underlying validator.
+        The library then serializes the validator's SAX events to the <code>StreamResult</code>.
+        During serialization it checks for characters that would be lost or changed when the output is parsed again.
+      </p>
+      <p>
         When you supply an <code>OutputStreamWriter</code> directly, the validator checks which characters it can encode.
         For example, a US-ASCII writer can preserve <code>caf&#233;</code> in text or an attribute value as <code>caf&amp;#233;</code>.
         The validator throws <code>SAXException</code> for <code>&lt;caf&#233;/&gt;</code> or <code>&lt;?format caf&#233;?&gt;</code>
@@ -434,10 +439,9 @@ SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
         <code>"one&amp;#xD;two"</code>.
       </p>
       <p>
-        JAXP does not explicitly require <code>Validator.validate(Source, Result)</code> to report this data loss.
-        Commons Secure XML provides a stronger guarantee. If the parser reports a carriage return in processing instruction data,
-        the validator throws <code>SAXException</code> before writing the instruction to a <code>StreamResult</code>.
-        This can prevent serialization of a schema-valid document. Validation without output is unaffected.
+        If the parser reports a carriage return in processing instruction data, the validator throws <code>SAXException</code>
+        before writing the instruction to the <code>StreamResult</code>. JAXP does not explicitly require this data-integrity check.
+        It can prevent serialization of a schema-valid document. Validation without output is unaffected.
       </p>
       <p>
         See {@link org.apache.commons.xml.secure.SecureSchemaFactory} for output destinations, partial output on failure

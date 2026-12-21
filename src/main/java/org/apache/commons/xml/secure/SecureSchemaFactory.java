@@ -101,9 +101,9 @@ import org.xml.sax.SAXNotSupportedException;
  * </p>
  * <p>
  * When {@link Validator#validate(Source, javax.xml.transform.Result) Validator.validate(Source, Result)} writes a {@code StreamSource} to a
- * {@code StreamResult}, Commons Secure XML provides a stronger data-preservation guarantee than JAXP explicitly requires. The validator throws
- * {@link SAXException} if the parser reports a carriage return in processing instruction data. For XML 1.1 it also rejects NEL, LINE SEPARATOR
- * and restricted characters in that data. This serialization check applies even to schema-valid documents. Validation without output skips it.
+ * {@code StreamResult}, the validator throws {@link SAXException} if the parser reports a carriage return in processing instruction data.
+ * JAXP does not explicitly require this data-integrity check. For XML 1.1 the validator also rejects NEL, LINE SEPARATOR and restricted characters
+ * in that data. These checks apply even to schema-valid documents. Validation without output skips them.
  * </p>
  * <p>
  * If a schema supplies a default {@code xs:QName} value such as {@code p:yes}, declare {@code p} in the input document as well. The validator's SAX
