@@ -63,6 +63,7 @@ The <action> type attribute can be add, update, fix, or remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Include the Apache Felix and Eclipse Equinox integration test results in the Failsafe HTML report.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Fix links in the combined Surefire report so they open the correct results for each XML provider configuration.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Fix links to the Maven Coordinates and Threat Model pages in the packaged Javadoc.</action>
+      <action type="fix" dev="ggregory" due-to="Gary Gregory">Fix the README's JaCoCo command to build the JAR before japicmp generates its site report.</action>
       <!-- ADD -->
       <action type="add" dev="ggregory" due-to="Gary Gregory">Publish the compiled test classes and resources in a separate JAR with the tests classifier.</action>
       <!-- UPDATE -->
