@@ -133,7 +133,7 @@ limitations under the License.
       <img src="org/apache/commons/xml/secure/doc-files/leaf.svg" style="height: 1em; padding-right: 0.25em" alt="leaf">Usage
     </h1>
     <p>
-      To add the library to your build, see <a href="../dependency-info.html">Maven Coordinates</a>.
+      To add the library to your build, see <a href="https://commons.apache.org/proper/commons-secure-xml/dependency-info.html">Maven Coordinates</a>.
     </p>
     <p>
       Every factory method in
@@ -146,7 +146,8 @@ limitations under the License.
       <h2>Supported Runtimes</h2>
       <p>The library requires OpenJDK 8 or later (or a JDK distribution built from it), or Android API level 26 or later.</p>
       <p>
-        The security guarantees are defined only on the OpenJDK family (see the <a href="../threat_model.html">Threat Model</a>). No version of Android supports
+        The security guarantees are defined only on the OpenJDK family (see the
+        <a href="https://commons.apache.org/proper/commons-secure-xml/threat_model.html">Threat Model</a>). No version of Android supports
         <code>FEATURE_SECURE_PROCESSING</code>
         (so states <a href="https://developer.android.com/reference/javax/xml/parsers/DocumentBuilderFactory#setFeature%28java.lang.String,%20boolean%29">Android’s
           own documentation</a>), so the library secures the platform’s parsers on a best-effort basis. Android’s
@@ -362,7 +363,7 @@ SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
       </p>
       <p>
         A stylesheet can choose where to write output with <code>xsl:result-document</code>. Restrict output destinations yourself when running
-        an untrusted stylesheet. See the <a href="../threat_model.html">Threat Model</a>.
+        an untrusted stylesheet. See the <a href="https://commons.apache.org/proper/commons-secure-xml/threat_model.html">Threat Model</a>.
       </p>
     </section>
     <section id="validation-output">
@@ -471,8 +472,8 @@ SecureSchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
         carrying the same securing as the standard entry points: runtime
         <code>document()</code>
         resolves to empty content, and a filter with no caller-set parent parses its input through a secured reader. The SAX events you feed into a handler, and
-        a parent reader you set on a filter, are your own configuration, like any caller-supplied parser. See the <a href="../threat_model.html">Threat
-          Model</a> for the exact scope.
+        a parent reader you set on a filter, are your own configuration, like any caller-supplied parser. See the
+        <a href="https://commons.apache.org/proper/commons-secure-xml/threat_model.html">Threat Model</a> for the exact scope.
       </p>
       <p>
         A <code>TemplatesHandler</code> captures the factory's <code>URIResolver</code> when the handler is created.
@@ -747,7 +748,7 @@ factory.setXMLResolver((publicID, systemID, baseURI, namespace) -&gt; {
       The first and third defects fail closed: a legitimately resolved document is denied, never fetched. They therefore break resolver-based applications
       without weakening the securing; the second fails open and would leave a real fetch channel unguarded. A resolver floor has neither problem: it covers
       every channel on every supported implementation, and it yields to a caller’s resolver without consulting the properties. The
-      <a href="../threat_model.html">Threat Model</a> documents the resulting contract.
+      <a href="https://commons.apache.org/proper/commons-secure-xml/threat_model.html">Threat Model</a> documents the resulting contract.
     </p>
   </section>
   <section id="jaxb">
