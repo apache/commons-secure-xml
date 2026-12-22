@@ -250,6 +250,8 @@ limitations under the License.
           Inherited by every execution defined below.
         -->
         <configuration>
+          <!-- Give each XML provider run distinct section IDs in the combined Surefire report. -->
+          <reportNameSuffix>${mojo.executionId}</reportNameSuffix>
           <!-- Jakarta JAXB has its own isolated runtime execution. -->
           <excludedGroups>jaxb-jakarta</excludedGroups>
           <systemPropertyVariables>
@@ -560,6 +562,27 @@ limitations under the License.
                 <testJar>${project.build.directory}/${project.build.finalName}-tests.jar</testJar>
                 <osgiWorkDirectory>${project.build.directory}/osgi/equinox</osgiWorkDirectory>
               </systemPropertyVariables>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <!-- Doxia encodes parentheses in Surefire section IDs as .28 and .29. Apply the same encoding to links after site generation. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-antrun-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>fix-surefire-links</id>
+            <phase>site</phase>
+            <goals>
+              <goal>run</goal>
+            </goals>
+            <configuration>
+              <target>
+                <replaceregexp match='href="#([^"()]+)\((test-[a-z0-9-]+)\)"' replace='href="#\1.28\2.29"' flags="g" byline="true" encoding="UTF-8">
+                  <fileset dir="${project.reporting.outputDirectory}" includes="surefire.html" erroronmissingdir="false" />
+                </replaceregexp>
+              </target>
             </configuration>
           </execution>
         </executions>

@@ -61,6 +61,7 @@ The <action> type attribute can be add, update, fix, or remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Avoid attaching the main sources JAR twice by using Commons Parent to publish both the main and test sources JARs.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Include sources from src/test/java11 in the test sources JAR when building on Java 11 or later.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Include the Apache Felix and Eclipse Equinox integration test results in the Failsafe HTML report.</action>
+      <action type="fix" dev="ggregory" due-to="Gary Gregory">Fix links in the combined Surefire report so they open the correct results for each XML provider configuration.</action>
       <!-- ADD -->
       <action type="add" dev="ggregory" due-to="Gary Gregory">Publish the compiled test classes and resources in a separate JAR with the tests classifier.</action>
       <!-- UPDATE -->
