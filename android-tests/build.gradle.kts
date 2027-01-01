@@ -25,7 +25,7 @@ buildscript {
     }
     dependencies {
         // Dogfooding, not the artifact under test: this parses the POM below, while the tests run against the JAR in ../target.
-        classpath("org.apache.commons:commons-secure-xml:1.0.0")
+        classpath("org.apache.commons:commons-secure-xml:1.1.1")
     }
 }
 
