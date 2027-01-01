@@ -80,7 +80,7 @@ limitations under the License.
     <commons.jdependency.version>2.17</commons.jdependency.version>
     <!-- Test-only JAXB dependencies. -->
     <commons.jaxb.api.version>2.3.1</commons.jaxb.api.version>
-    <commons.jaxb.runtime.version>2.3.9</commons.jaxb.runtime.version>
+    <commons.jaxb.runtime.version>4.0.10</commons.jaxb.runtime.version>
     <commons.jaxb.jakarta.api.version>3.0.1</commons.jaxb.jakarta.api.version>
     <commons.jaxb.jakarta.runtime.version>3.0.2</commons.jaxb.jakarta.runtime.version>
     <!--
