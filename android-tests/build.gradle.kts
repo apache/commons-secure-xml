@@ -158,7 +158,7 @@ dependencies {
 
     androidTestImplementation("org.junit.jupiter:junit-jupiter-api:5.14.4")
     androidTestImplementation("org.junit.jupiter:junit-jupiter-params:5.14.4")
-    androidTestImplementation("de.mannodermaus.junit5:android-test-core:2.0.1")
+    androidTestImplementation("de.mannodermaus.junit5:android-test-core:2.0.2")
     androidTestRuntimeOnly("de.mannodermaus.junit5:android-test-runner:2.0.1")
     androidTestRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.14.4")
     androidTestImplementation("androidx.test:runner:1.7.0")
